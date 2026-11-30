@@ -2974,7 +2974,7 @@ module module_mp_tempo_main
 
   subroutine ice_cloud_fraction(dz1d, temp, cf_rhi, l_qi, rho, qv, qvsi, qi1d, l_qs, qs1d, ssati, qifrac1d, &
       qcfrac1d, qiten_bl1d, qiten, w1d, ocp, tend, dt, odt)
-    use module_mp_tempo_params, only : rv, cloud_fraction_rhi, eps, lsub, hgfrz
+    use module_mp_tempo_params, only : rv, cloud_fraction_rhi, eps, lsub, hgfrz, demott_nuc_ssati
 
     real(wp), intent(in) :: dt, odt
     real(wp), dimension(:), intent(in) :: dz1d, temp, rho, qv, qvsi, ssati, qi1d, qs1d, qifrac1d, &
@@ -2995,11 +2995,13 @@ module module_mp_tempo_main
         elseif (tend%pri_wfz(k)*dt > r1 .and. qcfrac1d(k) > cf_low) then
           tend%pra_ini(k) = max(qcfrac1d(k), cf_low)*odt
         else
-          ! new ice: fraction from a top-hat PDF of total water with half-width set by cf_rhi,
-          ! C = (b_s + Q_c)/(2 b_s) = (RHi - RHcrit)/(2(1 - RHcrit)) for q_i = 0 (as for liquid
-          ! initiation in liquid_cloud_fraction)
-          if (qiten(k)*dt > r1) tend%pra_ini(k) = &
-            max(cf_low, min((ssati(k)+1._wp-cf_rhi(k))/(2._wp*(1._wp-cf_rhi(k))), 1._wp))*odt
+          ! new ice from vapor forms by nucleation, so it covers the part of the grid box where the
+          ! local RHi exceeds the nucleation threshold RH_nuc = 1 + demott_nuc_ssati. With a top-hat
+          ! PDF of half-width w = 1 - cf_rhi (as used for liquid initiation in liquid_cloud_fraction),
+          ! C = (RHi + w - RH_nuc)/(2w), limited to [cf_low, 1]
+          if (qiten(k)*dt > r1) tend%pra_ini(k) = max(cf_low, min( &
+            (ssati(k) + 1._wp + (1._wp-cf_rhi(k)) - (1._wp + demott_nuc_ssati)) / (2._wp*(1._wp-cf_rhi(k))), &
+            1._wp))*odt
        endif
     endif
 
