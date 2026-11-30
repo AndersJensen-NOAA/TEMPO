@@ -2995,7 +2995,11 @@ module module_mp_tempo_main
         elseif (tend%pri_wfz(k)*dt > r1 .and. qcfrac1d(k) > cf_low) then
           tend%pra_ini(k) = max(qcfrac1d(k), cf_low)*odt
         else
-          if (qiten(k)*dt > r1) tend%pra_ini(k) = min(max(ssati(k)+1._wp-cf_rhi(k), 0.1_wp), 1._wp)*odt
+          ! new ice: fraction from a top-hat PDF of total water with half-width set by cf_rhi,
+          ! C = (b_s + Q_c)/(2 b_s) = (RHi - RHcrit)/(2(1 - RHcrit)) for q_i = 0 (as for liquid
+          ! initiation in liquid_cloud_fraction)
+          if (qiten(k)*dt > r1) tend%pra_ini(k) = &
+            max(cf_low, min((ssati(k)+1._wp-cf_rhi(k))/(2._wp*(1._wp-cf_rhi(k))), 1._wp))*odt
        endif
     endif
 
