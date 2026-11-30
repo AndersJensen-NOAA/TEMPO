@@ -814,6 +814,7 @@ module module_mp_tempo_main
          qcten(k) = qcten(k) + tend%prw_sbl(k)
          qvten(k) = qvten(k) - tend%prw_sbl(k)
          ncten(k) = ncten(k) + tend%pnc_sbl(k)
+         nwfaten(k) = nwfaten(k) - tend%pnc_sbl(k)
          tten(k) = tten(k) + lvap(k)*ocp(k) * tend%prw_sbl(k)
       endif
       
