@@ -368,8 +368,6 @@ module module_mp_tempo_main
     tempo_main_diags%frz_rain_precip = 0._wp
   
     ! initialization -----------------------------------------------------------------------------
-!    hgt_cf = max(hpbl1d(1)+1000._wp, 1000._wp)
-!    hgt_cf = max(hpbl1d(1), 500._wp)
     ! without a boundary layer height, all levels use the above-pbl critical rh
     hgt_cf = 0._wp
     if (present(hpbl1d)) hgt_cf = hpbl1d(1)
@@ -397,28 +395,10 @@ module module_mp_tempo_main
          uval = 1.5 - 0.0025*(pres(k)/100.)         
          if (is_ocean) then
             cf_rh(k) = cloud_fraction_rh_pbl_water
-  !!          cf_rh(k) = max(min(0.95 + ((0.078*uval) / (1.-uval*uval)), 0.99), 0.87)      
          else ! land
             cf_rh(k) = max(min(0.95 + ((0.078*uval) / (1.-uval*uval)), 0.99), 0.87)                  
-!!            cf_rh(k) = max(min(0.918485 + ((0.047273*uval) / (1.-uval*uval)), 0.99), 0.87)      
          endif
       endif
-      
-!      if (is_ocean .and. (hgt <= hgt_cf + 0.)) then ! ocean
-!        cf_rh(k) = cloud_fraction_rh_pbl_water
-!      endif
-     
-!      if (.not. is_ocean) then ! land
-!         if (hgt < hgt_cf) then 
-!            cf_rh(k) = cloud_fraction_rh_pbl_water
-!         else
-!            uval = 1.5 - 0.0025*(pres(k)/100.)
-!            cf_rh = max(min(0.918485 + ((0.047273*uval) / (1.-uval*uval)), 0.95), 0.87)
-!            if (pres(k) <= 85000.) then
-!               cf_rh(k) = min(0.95, (375500.-pres(k)) / 350000.)
-!            endif
-!         endif
-!      endif
 
     enddo
 
@@ -707,7 +687,6 @@ module module_mp_tempo_main
         nwfa1d, nwfa, ncsave, qv, qvs, l_qc, rc, nc, tend, dt, odt)
 
       do k = 1, nz
-!!!         if ((satw(k) <= cf_rh(k) .and. qcten_bl1d(k) < eps) .or. satw(k) >= 1.) then
          if (.not. cf_on .or. satw(k) <= cf_rh(k) .or. satw(k) >= 1.) then
 
           qvten(k) = qvten(k) - tend%prw_vcd(k)*qca1d(k)
@@ -725,27 +704,6 @@ module module_mp_tempo_main
                 qcfracten(k) = qcfracten(k) + 0.25_wp*odt
              endif
           endif
-           
-!          if (tend%prw_vcd(k)*qca1d(k) > r1) then
-!            if (qca1d(k) > cf_low) then
-!               qcfracten(k) = qcfracten(k) + &
-!                    ((1.+tend%prw_vcd(k)/qc1d(k)/rho(k))**0.5 - 1.) * qca1d(k)                             
-!!! AAJ TEST 4                max((5.57_wp*(1000._wp*tend%pnc_wcd(k)/qca1d(k)*dt)**(0.78_wp) * odt), cf_low)
-!           else
-!              qcfracten(k) = qcfracten(k) + &
-!                   ((1.+tend%prw_vcd(k)/qc1d(k)/rho(k))**0.5 - 1.) * 0.1
-!!! AAJ TEST 4                max((5.57_wp*(1000._wp*tend%pnc_wcd(k)*dt)**(0.78_wp) * odt), cf_low)                            
-!!              qcfracten(k) = 1._wp
-!           endif
-!          elseif (tend%prw_vcd(k)*qca1d(k) < r1) then
-!             qcfracten(k) = qcfracten(k) + &
-!                  ((1.-tend%prw_vcd(k)/qc1d(k)/rho(k))**0.5 - 1.) * qca1d(k)                                                                  
-!!! AAJ TEST 4                max((5.57_wp*(1000._wp*tend%pnc_wcd(k)/qca1d(k)*dt)**(0.78_wp) * odt), cf_low)
-!!!             max((5.57_wp*(1000._wp*tend%pnc_wcd(k)/qca1d(k))**(0.78_wp) * odt), cf_low)           
-!          endif          
-
-
-          
        endif
       enddo 
 
@@ -798,7 +756,7 @@ module module_mp_tempo_main
           if (tend%prw_sbl(k) < 0._dp) tend%prw_sbl(k) = tend%prw_sbl(k)*cf_ratio
           if (tend%prw_sge(k) < 0._dp) tend%prw_sge(k) = tend%prw_sge(k)*cf_ratio
         endif
-        qvten(k) = qvten(k) - tend%prw_sgi(k) - tend%prw_slw(k) - tend%prw_sbl(k) - tend%prw_sge(k) ! - tend%prw_ini(k)
+        qvten(k) = qvten(k) - tend%prw_sgi(k) - tend%prw_slw(k) - tend%prw_sbl(k) - tend%prw_sge(k)
         qcten(k) = qcten(k) + tend%prw_sgi(k) + tend%prw_slw(k) + tend%prw_sbl(k) + tend%prw_sge(k)
         ncten(k) = ncten(k) + tend%pnc_sgs(k)
         nwfaten(k) = nwfaten(k) - tend%pnc_sgs(k)
@@ -806,12 +764,6 @@ module module_mp_tempo_main
         tten(k) = tten(k) + lvap(k)*ocp(k) * &
           (tend%prw_sge(k) + tend%prw_sgi(k) + tend%prw_slw(k) + tend%prw_sbl(k))
         qcfracten(k) = qcfracten(k) + tend%pra_sgi(k) + tend%pra_slw(k) + tend%pra_sbl(k) + tend%pra_sge(k)
-        ! update actual cloud fractions here before next checks
-! AAJ        qca1d(k) = qca1d(k) + qcfracten(k)*dt
-        !qifracten(k) = qifracten(k) + tend%pra_ini(k)
-        !qiten(k) = qiten(k) + tend%prw_ini(k)
-        !niten(k) = niten(k) + tend%prw_ini(k)/xm0i 
-! AAJ        qia1d(k) = qia1d(k) + qifracten(k)*dt
      endif
       tten(k) = tten(k) + lsub*ocp(k)*tend%prw_ini(k)
 
@@ -830,17 +782,9 @@ module module_mp_tempo_main
       ! expands (pra_ini), the new cloudy area gets the existing in-cloud number concentration
       niten(k) = niten(k) + ni1d(k)/max(qia1d(k), cf_low) * tend%pra_ini(k)
 
-!      if (tend%prs_ide(k) < 0. .and. qs1d(k) > r1 .and. temp(k) < 263.15) then
-!         qifracten(k) = qifracten(k) + max((5.57_wp*(-1000._wp*tend%prs_ide(k)*dt)**(0.78_wp) * odt), cf_low)
-!         qiten(k) = qiten(k) + 
-!         niten(k) = niten(k) +
-!         qsten(k) = qsten(k) + 
-!      endif
-      
       if(ri(k) > r1) then
-         !AAJ TEST 4         qifracten(k) = qifracten(k) + ((1.-tend%prs_iau(k)*dt/qi1d(k)/rho(k))**0.5 - 1.) * qia1d(k)
-         ! ice autoconversion to snow does not change the ice cloud fraction (PC2, Wilson et al. 2008, Table II)
-!         qifracten(k) = qifracten(k) + ((1.-tend%prs_iau(k)*dt/ri(k))**0.5 - 1.) * odt * qia1d(k)
+         ! autoconversion of ice to snow and of cloud water to rain does not change the cloud
+         ! fractions (PC2, Wilson et al. 2008, Table II)
          ! only sublimation (pri_ide < 0) reduces the ice fraction (PC2, Wilson et al. 2008, Table II);
          ! deposition onto ice, snow deposition (prs_ide) and capture by snow (prs_sci) leave it unchanged
          ! sublimation: C_f -> C_f*(1 + dq_cf/q_cf)^(1/2) with grid-mean ice before the loss
@@ -851,18 +795,7 @@ module module_mp_tempo_main
            qi_grid_after = ri(k)*qia1d(k)
            qifracten(k) = qifracten(k) + (sqrt(qi_grid_after/(qi_grid_after + subl_loss)) - 1._wp) * odt * qia1d(k)
          endif
-!!!         qifracten(k) = qifracten(k) + ((1.-tend%prs_iau(k)/qi1d(k)/rho(k))**0.5 - 1.) * qia1d(k)         
-         !! OFF 13 JUNE 2026  if (tend%pri_ide(k) < 0.) qifracten(k) = qifracten(k) + ((1.+tend%pri_ide(k)*dt/qi1d(k)/rho(k))**0.5 - 1.) * qia1d(k)         
       endif
-      
-      if(rc(k) > r1) then
-         !! AAJ TEST4         qcfracten(k) = qcfracten(k) + ((1.-tend%prr_wau(k)*dt/qc1d(k)/rho(k))**0.5 - 1.) * qca1d(k)
-         ! autoconversion does not change the liquid cloud fraction (PC2, Wilson et al. 2008, Table II)
-!         qcfracten(k) = qcfracten(k) + ((1.-tend%prr_wau(k)*dt/rc(k))**0.5 - 1.) * odt * qca1d(k)
-   !!!      qcfracten(k) = qcfracten(k) + ((1.-tend%prr_wau(k)/qc1d(k)/rho(k))**0.5 - 1.) * qca1d(k)         
-      endif      
-      
-!!!!      nifaten(k) = nifaten(k) - tend%prw_ini(k)/xm0i
       
       if (qcfrac_bl1d(k) > 0.05 .and. qcfrac_bl1d(k) < 0.5 .and. temp(k) > 253.15 .and. &
         qcten_bl1d(k) > r1 .and. (ri(k)/rho(k)+rc(k)/rho(k)+rr(k)/rho(k)+qcten(k)*dt+qiten(k)*dt+qrten(k)*dt) <= r1) then
@@ -878,16 +811,6 @@ module module_mp_tempo_main
          tten(k) = tten(k) + lvap(k)*ocp(k) * &
               ( (qcfrac_bl1d(k)**(1./0.78))/5.57/1000.*odt )
 
-
-         !         qcfrac = 5.57_wp*(1000._wp*qc)**(0.78_wp)
-!         tend%prw_sgi(k) = qc_bl1d(k) * odt * rho(k)
-
-!         if (tend%prw_sgi(k)*dt > r1) then
-!            xnc = max(tend%pra_sgi(k)*dt*nt_c_min, activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)))
-!            if (present(nc1d)) then
-!               tend%pnc_sgs(k) = 0.5_wp*(xnc/rho(k)-nc1d(k) + abs(xnc/rho(k)-nc1d(k)))*odt
-!            endif
-!         endif
       endif
       
     enddo 
@@ -1095,7 +1018,6 @@ module module_mp_tempo_main
       enddo
     endif 
 
-    ! turn off cloud and ice sedimenation for now and later test sediemntation of cloud fraction for both
     ! ice
     ktop_sedi = 1
     substeps_sedi = 1
@@ -1196,10 +1118,7 @@ module module_mp_tempo_main
         qca1d(k) = qca1d(k) + qcfracten(k)*dt
         qia1d(k) = qia1d(k) + qifracten(k)*dt
 
-        !! AAJ ON 13 JUNE 2026 TEST 05
-!! 15 JUNE TESET      if ((qs1d(k) > 1.e-4) .and. (qi1d(k) > 1.e-9)) then
-
-        ! 01 JULY 2026
+        ! snow present with cloud ice: raise the ice fraction toward the snow-based estimate
         if ((qi1d(k) + qs1d(k) > 1.e-4) .and. (qi1d(k) > 1.e-9) .and. qia1d(k) < 0.9) then
            qia1d(k) = min(qia1d(k) + max(5.57_wp*(1000._wp*qs1d(k))**(0.78_wp), cf_low), 0.9_wp)
         endif
@@ -1935,8 +1854,7 @@ module module_mp_tempo_main
     satw, sati, ssatw, ssati, diffu, visco, vsc2, ocp, lvap, tcond, lvt2, &
     supersaturated, cf_rh, above_cloud_fraction_rh)
     !! computes thermodynamic variables
-    use module_mp_tempo_params, only : t0, rho_not, eps, cp, lvap0, orv, &
-      cloud_fraction_rh
+    use module_mp_tempo_params, only : t0, rho_not, eps, cp, lvap0, orv
 
     real(wp), dimension(:), intent(in) :: qv, temp, pres, rho, cf_rh
     real(wp), dimension(:), intent(out) :: rhof, rhof2, qvs, &
@@ -2351,9 +2269,6 @@ module module_mp_tempo_main
     xr(k) = max(limit, xr(k) - sed_r(k)*odz*dt*(1._wp/real(steps, kind=wp)))
 
     do k = ktop, 1, -1
-!      if (present(qifrac1d)) then
-!        if (qifrac1d(k) < 0.5) cycle
-!      endif 
       odz = 1._wp/dz1d(k)
       orho = 1._wp/rho(k)
       xten(k) = xten(k) + (sed_r(k+1)-sed_r(k))*odz*(1._wp/real(steps, kind=wp))*orho
@@ -2778,7 +2693,6 @@ module module_mp_tempo_main
       if (ri(k)*qia1d(k) > r1) then
         vt(k) = rhof(k)*av_i*cig(3)*oig2 * ilami(k)**bv_i
         vtn(k) = rhof(k)*av_i*cig(6)/cig(7) * ilami(k)**bv_i
-!!        vtn(k) = rhof(k)*av_i*cig(6) * ilami(k)**bv_i        
       else
         vt(k) = vt(k+1)
         vtn(k) = vtn(k+1)
@@ -2982,7 +2896,7 @@ module module_mp_tempo_main
 
   subroutine ice_cloud_fraction(dz1d, temp, cf_rhi, l_qi, rho, qv, qvsi, qi1d, l_qs, qs1d, ssati, qifrac1d, &
       qcfrac1d, qiten_bl1d, qiten, w1d, ocp, tend, dt, odt)
-    use module_mp_tempo_params, only : rv, cloud_fraction_rhi, eps, lsub, hgfrz, demott_nuc_ssati
+    use module_mp_tempo_params, only : rv, eps, lsub, demott_nuc_ssati
 
     real(wp), intent(in) :: dt, odt
     real(wp), dimension(:), intent(in) :: dz1d, temp, rho, qv, qvsi, ssati, qi1d, qs1d, qifrac1d, &
@@ -3013,19 +2927,14 @@ module module_mp_tempo_main
        endif
     endif
 
-    ! vertical motion (existing ice (which can submliate and destabilize) or large grid spacing with unresolved
-!!    if ((qi1d(k) + qs1d(k) > 1.e-9) .or. w1d(k) > eps .or. dz1d(k) > 500.) then
+    ! large-scale growth of existing ice (or of new ice in ascent), with an assumed minimum ascent
     if ((qi1d(k) + qs1d(k) > 1.e-9 .and. dz1d(k) > 100.) .or. (w1d(k) > 0.001 .and. qi1d(k) <= r1)) then       
        ! large-scale ice growth also below the homogeneous freezing temperature (cirrus)
        if (temp(k) < 268.15) then
           orho = 1._wp / rho(k)
           omega = 0._wp
-          !!          w_tmp = min(max(10.**(-0.0869565*(temp(k)-240.)), 0.01),1.)
-          !! w_tmp = min(max(10.**(-0.1111111*(temp(k)-245.)), 0.01),1.)
           
           if (dz1d(k) <= 500.) then
-             !!             w_tmp = max(10.**(0.01*(dz1d(k)-600.)), 0.01)
-! 250             w_tmp = max(0.2 - 0.19 * (10**(-0.008525024*(dz1d(k)-250.))), 0.01)
              w_tmp = max(0.2 - 0.19 * (10**(-0.0056969*(dz1d(k)-100.))), 0.01)             
           else
              w_tmp = 0.2
@@ -3036,24 +2945,18 @@ module module_mp_tempo_main
           
           omega = -9.8_wp * w_tmp * rho(k)
           
-          !if (w1d(k) > 0.) omega = -9.8_wp * max(w1d(k), 0.01) * rho(k)
-          
-          !if (temp(k) <= 240.) omega = -9.8_wp * max(w1d(k), 1.) * rho(k)
  
           dqsdti = lsub * qvsi(k) / (rv*temp(k)**2)
           al = 1._wp / (1._wp + dqsdti*lsub*ocp(k))
           bs = al * (1._wp-cf_rhi(k)) * qvsi(k)
           sd = al*(qvsi(k)-qv(k))
-          qtot_mean = qv(k) + qi1d(k) !! + qs1d(k)
+          qtot_mean = qv(k) + qi1d(k)
           qi_mean = al*(qtot_mean-qvsi(k))
           ls_cond = -al * dqsdti * (omega*orho*ocp(k))
-!          ssati_total = (qv(k) + qi1d(k) + qs1d(k)) / qvsi(k)
           ssati_total = (qv(k)) / qvsi(k)          
-!!!          ssati_total = (qv(k) + qs1d(k)) / qvsi(k)          
 
-!!          if (ssati(k) > (cloud_fraction_rhi-0.99_wp) .and. ssati(k) < 0._wp .and. temp(k) < 263.15 .and. omega < eps) then
           if (ssati_total > (cf_rhi(k)) .and. ssati(k) < 0._wp) then             
-             qi_ = qi1d(k) !!!! JULy 09 + tend%prw_ini(k)*orho*dt
+             qi_ = qi1d(k)
              if ((abs(sd) > 1.e-6_wp) .and. qi_ > r1) then
                 qifrac_ = qifrac1d(k)
                 term1 = ((1._wp-qifrac_)**2*qifrac_**2/qi_) + (qifrac_**2*(1._wp-qifrac_)**2/sd)
@@ -3072,48 +2975,13 @@ module module_mp_tempo_main
                   dep_rate = dep_max
                 endif
                 tend%pra_ini(k) = tend%pra_ini(k) + frac_rate
-!!!                tend%prw_ini(k) = tend%prw_ini(k) + max(min(1., qifrac_ + tend%pra_ini(k)*dt)*ls_cond, 0._dp)
                 tend%prw_ini(k) = tend%prw_ini(k) + dep_rate
 
              endif
           endif
 
-!!          if (ssati_total > (cloud_fraction_rhi) .and. ssati(k) < 0._wp .and. temp(k) < 240.) then
-             
-!!          endif
-          
-          ! new erosion
-!          if (qv(k)/qvsi(k) > cloud_fraction_rhi .and. ssati_total-1. < 0._wp) then
-!             tend%prw_ier(k) = min(0._dp, 0.3333_wp * 3.e-6_wp * qifrac1d(k) * (1._wp - qifrac1d(k))*(qvsi(k)-qv(k)))
-!             tend%pra_ier(k) = min(0._dp, (-gterm * qi_mean) / (qi1d(k) - qifrac1d(k)*qi_mean) * tend%prw_ier(k))
-!          endif
-          
        endif
-       
-!!      elseif (qiten(k) > eps) then
-!!        tend%pra_ini(k) = sqrt(qiten(k)*dt / qi1d(k)) * odt
     endif
-
-!    if (tend%prs_ide(k) < 0.) then!
-!
-!    endif
-
-    ! TURNED BACK ON 13 JUNE 2026
-!    if (tend%pri_ide(k)*qifrac1d(k) > r1 .and. qifrac1d(k) >= cf_low) then
-!    if (tend%pri_ide(k) > r1 .and. qi1d(k) > r1) then       
-! AAJ TEST 4       tend%pra_ini(k) = tend%pra_ini(k) + max((5.57_wp*(1000._wp*tend%pri_ide(k)/qifrac1d(k)*dt)**(0.78_wp) * odt), cf_low)
-
-!!       tend%pra_ini(k) = tend%pra_ini(k) + max((5.57_wp*(1000._wp*tend%pri_ide(k)/qifrac1d(k))**(0.78_wp) * odt), cf_low)
-
-!       tend%pra_ini(k) = tend%pra_ini(k) + ((1.+tend%pri_ide(k)*dt/qi1d(k))**0.5 - 1.) * odt * qifrac1d(k)       
-!    endif
-
-     
-!      if (tend%prs_iau(k)*qifrac1d(k) > r1 .and. qifrac1d(k) >= cf_low) then
-!        tend%pra_ini(k) = tend%pra_ini(k) - max((5.57_wp*(1000._wp*tend%prs_iau(k)/qifrac1d(k)*dt)**(0.78_wp) * odt), cf_low)         
-!      endif
-
-      
     enddo 
   end subroutine ice_cloud_fraction
 
@@ -3121,7 +2989,7 @@ module module_mp_tempo_main
   subroutine liquid_cloud_fraction(cf_rh, temp, pres, dz1d, l_qc, l_qr, rho, qv, qvs, qc1d, nc1d, qcfrac1d, &
       w1d, lvap, ocp, ssatw, thten_swrad1d, thten_lwrad1d, qvten_bl1d, qcten_bl1d, &
       thten_bl1d, nwfa, qc_bl1d, qcfrac_bl1d, tend, dt, odt)
-    use module_mp_tempo_params, only : rv, cloud_fraction_rh, eps, nt_c_min
+    use module_mp_tempo_params, only : rv, eps, nt_c_min
 
     real(wp), intent(in) :: dt, odt
     real(wp), dimension(:), intent(in) :: cf_rh
@@ -3132,7 +3000,7 @@ module module_mp_tempo_main
     logical, dimension(:), intent(in) :: l_qc, l_qr
     type(ty_tend), intent(inout) :: tend
     real(wp) :: orho, omega, dqsdt, al, bs, sd, qc_mean, qtot_mean, ls_cond, &
-      term1, term2, term3, gterm, eros_term, theta_to_temp, xnc, qcfrac_
+      term1, term2, gterm, theta_to_temp, xnc, qcfrac_
     integer :: k, nz
 
     nz = size(rho)
@@ -3151,24 +3019,13 @@ module module_mp_tempo_main
       ! initialization of cloud water and cloud fraction
       ! tendencies are grid-mean
       if (.not. l_qc(k) .and. .not. l_qr(k)) then
-         
-!        if (ssatw(k) > (cf_rh(k)-0.99_wp) .and. ssatw(k) < 0._wp) then 
-!            tend%pra_sgi(k) = 0.5_dp/bs*(bs+qc_mean) * odt
-!            tend%prw_sgi(k) = tend%pra_sgi(k)*0.5_dp*(bs+qc_mean) * rho(k) ! kg/m3/s
 
-!!         tend%pra_sgi(k) = qcfrac_bl1d(k) * odt
-!!         tend%prw_sgi(k) = qc_bl1d(k) * odt * rho(k)
-            
          if (ssatw(k) > (cf_rh(k)-0.99_wp) .and. ssatw(k) < 0._wp) then
-            !!            if (temp(k) > 253.15 .and. dz1d(k) > 100._wp) then
             if (temp(k) > 253.15) then            
                tend%pra_sgi(k) = tend%pra_sgi(k) + 0.5_dp/bs*(bs+qc_mean) * odt
                tend%prw_sgi(k) = tend%prw_sgi(k) + tend%pra_sgi(k)*0.5_dp*(bs+qc_mean) ! kg/kg/s
             endif
-            
-            ! tend%pra_sgi(k) = tend%pra_sgi(k) + qcfrac_bl1d(k) * odt
-            ! tend%prw_sgi(k) = tend%prw_sgi(k) + qc_bl1d(k) * odt * rho(k)
-            
+
             if ((qc1d(k) + tend%prw_sgi(k)*dt)*rho(k) <= r1) then
               tend%pra_sgi(k) = 0._dp
               tend%prw_sgi(k) = 0._dp
@@ -3177,7 +3034,6 @@ module module_mp_tempo_main
               tend%pra_sgi(k) = 0._dp
               tend%prw_sgi(k) = 0._dp
             endif
-!            
           if (tend%prw_sgi(k)*dt*rho(k) > r1) then
             xnc = max(tend%pra_sgi(k)*dt*nt_c_min, activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)))
             if (present(nc1d)) then
@@ -3193,9 +3049,6 @@ module module_mp_tempo_main
           term2 = (1._wp-qcfrac_)**2 + qcfrac_**2
           gterm = 0.5_wp*term1/term2
 
-!          tend%pra_sbl(k) = gterm*al * (qvten_bl1d(k) + qcten_bl1d(k) - dqsdT*thten_bl1d(k)*theta_to_temp)
-!          tend%prw_sbl(k) = qcfrac_*al * (qvten_bl1d(k) + qcten_bl1d(k) - dqsdT*(thten_bl1d(k)*theta_to_temp - lvap(k)*ocp(k)*qcten_bl1d(k)))
-          
           ! radiation
           if (ssatw(k) > (cf_rh(k)-0.99_wp) .and. ssatw(k) < 0._wp) then          
              tend%pra_slw(k) = -gterm*al*dqsdT*thten_lwrad1d(k) * theta_to_temp
@@ -3209,14 +3062,7 @@ module module_mp_tempo_main
             endif 
           endif 
 
-          ! erosions
-!          term3 = -3.1_wp*qc_mean/(al*qvs(k))
-!          eros_term = -2.25e-5_wp * exp(term3)
-!          tend%pra_sge(k) = min(0._dp, (-gterm*qc_mean*eros_term))
-!          tend%prw_sge(k) = min(0._dp, ((qc1d(k)-qc_mean*qcfrac_)*eros_term))
-
-          ! new erosion
-          !          if (tend%pra_sgi(k) < eps) then
+          ! erosion (Morcrette 2012)
           if (ssatw(k) > (cf_rh(k)-0.99_wp) .and. ssatw(k) < 0._wp) then
              ! Morcrette (2012) eq. 10 gives the size of the erosion sink, alpha*K*C(1-C)*(qs-qv) > 0
              ! in subsaturated air (alpha = 1/3, K = 3e-4 s-1); prw_sge is the signed cloud water tendency
@@ -3291,7 +3137,6 @@ module module_mp_tempo_main
       ! instantly freeze all cloud water
       xrc = max(0._wp, qc1d(k)+qcten(k)*dt)
       if ((temp(k) < hgfrz) .and. (xrc > 0._wp)) then
-        ! fraction tend
         lfus2 = lsub - lvap(k)
         if (present(nc1d)) then
           xnc = nc1d(k) + ncten(k)*dt
@@ -3457,8 +3302,6 @@ module module_mp_tempo_main
       !> [Berry and Reinhardt (1974)](https://doi.org/10.1175/1520-0469(1974)031<1814:AAOCDG>2.0.CO;2)
       !> with characteristic diameters correctly computed from gamma distribution of cloud droplets
       if (l_qc(k)) then
-        ! if (rc(k)*qcfrac1d(k) > 0.01e-3_wp) then ! .and. qcfrac1d(k) > 0.99) then
-!         if (rc(k)*qcfrac1d(k) > 0.1e-3_wp) then ! .and. qcfrac1d(k) > 0.99) then
         if (rc(k)*qcfrac1d(k) > 0.01e-3_wp) then
           nu_c = get_nuc(nc(k))
           lamc = 1._dp / ilamc(k)       
@@ -3474,9 +3317,7 @@ module module_mp_tempo_main
           tend%prr_wau(k) = zeta/tau
           tend%prr_wau(k) = min(real(rc(k)*odt, kind=dp), &
                tend%prr_wau(k))
-! JUNE 15 2026          
           tend%pnr_wau(k) = tend%prr_wau(k) / (qcfrac1d(k)*am_r*nu_c*autocon_nr_factor*d0r*d0r*d0r)
-!!          tend%pnr_wau(k) = tend%prr_wau(k) / (am_r*nu_c*autocon_nr_factor*d0r*d0r*d0r)
           tend%pnc_wau(k) = min(real(nc(k)*odt, kind=dp), &
             tend%prr_wau(k) / (am_r*mvd_c(k)*mvd_c(k)*mvd_c(k)))
           
@@ -4033,8 +3874,8 @@ module module_mp_tempo_main
           tend%pni_wfz(k) = min(real(nc(k)*odt, kind=dp), &
             tend%pri_wfz(k)/(2.0_dp*xm0i), tend%pni_wfz(k))
         elseif (rc(k) > r1 .and. temp(k) < hgfrz) then
-          tend%pri_wfz(k) = rc(k)*odt !* qcfrac1d(k)
-          tend%pni_wfz(k) = nc(k)*odt !* qcfrac1d(k)
+          tend%pri_wfz(k) = rc(k)*odt
+          tend%pni_wfz(k) = nc(k)*odt
         endif
 
         !>
@@ -4199,7 +4040,7 @@ module module_mp_tempo_main
           xmi = am_i*xdi**bm_i
           oxmi = 1._wp/xmi
           tend%pri_ide(k) = c_cube*t1_subl(k)*diffu(k)*ssati(k)*rvs &
-               *oig1*cig(5)*ni(k)*ilami(k) ! * qifrac1d(k)
+               *oig1*cig(5)*ni(k)*ilami(k)
           
           if (cldfra .and. ssati(k) >= cf_rhi(k)-0.99_wp) then
              tend%pri_ide(k) = max(tend%pri_ide(k), 0._dp)
@@ -4294,23 +4135,6 @@ module module_mp_tempo_main
             tend%prs_sde(k) = min(tend%prs_sde(k), real(rate_max, kind=dp))
           endif
 
-!          if (ssati(k) >= cloud_fraction_rhi-0.99_wp .and. tend%prs_sde(k) < 0.) then
-!             tend%prs_iau(k) = 0._dp
-!             tend%pni_iau(k) = 0._dp
-!             tend%prs_sci(k) = 0._dp
-!             tend%pni_sci(k) = 0._dp             
-!          endif
-          
-!             tend%prs_iau(k) = max(tend%prs_iau(k) - tend%prs_iau(k)*tend%prs_sde(k)/rs(k), 0._dp)
-!             tend%pni_iau(k) = tend_pni_iau(k) - tend%prs_iau(k)*tend%prs_sde(k)/rs(k)
-!          endif
-
-!          if (l_qi(k)) then
-!             if (ssati(k) >= cloud_fraction_rhi-0.99_wp) then
-!                tend%prs_sde(k) = max(tend%prs_sde(k), 0._dp)
-!             endif
-!          endif
-          
         endif
        
         if (l_qg(k)) then
