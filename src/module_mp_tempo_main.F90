@@ -65,7 +65,7 @@ module module_mp_tempo_main
       prw_vcd, pnc_wcd, prv_rev, pnr_rev, & ! condensation/evaporation
       pna_rca, pna_sca, pna_gca, pnd_rcd, pnd_scd, pnd_gcd, & ! aerosol
       prw_sgi, prw_sbl, prw_slw, prw_sge, pnc_sgs, pnc_sbl, & ! cloud fraction
-      pra_sgi, pra_sbl, pra_slw, pra_sge, pra_ini, prw_ini ! cloud fraction
+      pra_sgi, pra_sbl, pra_slw, pra_sge, pra_ini, prw_ini, pni_ini ! cloud fraction
   end type
 
   interface get_cloud_number
@@ -161,7 +161,7 @@ module module_mp_tempo_main
     integer :: substeps_sedi, ktop_sedi, n !! sedimentation substepping variables
     real(wp) :: semi_sedi_factor !! semi-lagrangian sedimentation factor
 
-    real(dp), target, dimension(kts:kte, 94) :: tend_work !! array to store tendencies
+    real(dp), target, dimension(kts:kte, 95) :: tend_work !! array to store tendencies
     
     ! local variables
     real(wp) :: tempc, tc0, odt, hgt, hgt_cf, sgs_nc, uval
@@ -310,6 +310,7 @@ module module_mp_tempo_main
     tend%pra_ini => tend_work(:, 92)
     tend%prw_ini => tend_work(:, 93)
     tend%pnc_sbl => tend_work(:, 94)
+    tend%pni_ini => tend_work(:, 95)
 
     ! zero out all mp tendencies
     tend_work = 0._dp
@@ -781,7 +782,8 @@ module module_mp_tempo_main
       qiten(k) = qiten(k) + tend%prw_ini(k)
       ! prw_ini is deposition onto existing ice and adds no crystals; where the ice fraction
       ! expands (pra_ini), the new cloudy area gets the existing in-cloud number concentration
-      niten(k) = niten(k) + ni1d(k)/max(qia1d(k), cf_low) * tend%pra_ini(k)
+      tend%pni_ini(k) = ni1d(k)/max(qia1d(k), cf_low) * tend%pra_ini(k)
+      niten(k) = niten(k) + tend%pni_ini(k)
 
       if(ri(k) > r1) then
          ! autoconversion of ice to snow and of cloud water to rain does not change the cloud
