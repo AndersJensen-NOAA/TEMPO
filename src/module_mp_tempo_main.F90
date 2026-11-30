@@ -593,7 +593,8 @@ module module_mp_tempo_main
     if (.not. tempo_cfgs%turn_off_micro_flag) then
       call ice_nucleation(temp=temp, rho=rho, w1d=w1d, qv=qv, qvsi=qvsi, ssati=ssati, ssatw=ssatw, &
         nwfa1d=nwfa1d, nifa1d=nifa1d, nwfa=nwfa, nifa=nifa, ni=ni, ns=ns, rc=rc, nc=nc, &
-        qcfrac1d=qca1d, qifrac1d=qia1d, rr=rr, nr=nr, ilamr=ilamr, cldfra=cf_on, tend=tend, dt=dt, odt=odt)
+        qcfrac1d=qca1d, qifrac1d=qia1d, rr=rr, nr=nr, ilamr=ilamr, cldfra=cf_on, &
+        l_qi=l_qi, cf_rhi=cf_rhi, tend=tend, dt=dt, odt=odt)
     endif 
     if (.not. tempo_cfgs%turn_off_micro_flag) then
       call ice_processes(rhof, rhof2, rho, w1d, temp, cf_rhi, qv, qvsi, tcond, diffu, &
@@ -3962,7 +3963,8 @@ module module_mp_tempo_main
 
 
   subroutine ice_nucleation(temp, rho, w1d, qv, qvsi, ssati, ssatw, &
-      nwfa1d, nifa1d, nwfa, nifa, ni, ns, rc, nc, qcfrac1d, qifrac1d, rr, nr, ilamr, cldfra, tend, dt, odt)
+      nwfa1d, nifa1d, nwfa, nifa, ni, ns, rc, nc, qcfrac1d, qifrac1d, rr, nr, ilamr, cldfra, &
+      l_qi, cf_rhi, tend, dt, odt)
     !! ice nulceation
     use module_mp_tempo_params, only : r_r, r_c, hgfrz, rho_i, xm0i, &
       tpg_qrfz, tpi_qrfz, tni_qrfz, tnr_qrfz, tpi_qcfz, tni_qcfz, &
@@ -3976,7 +3978,9 @@ module module_mp_tempo_main
     real(dp), dimension(:), intent(in) :: ilamr, ns
     real(wp), dimension(:), intent(in), optional :: nwfa1d, nifa1d
     logical, intent(in) :: cldfra !! prognostic cloud fraction on
-    real(wp) :: rate_max, tempc, xni, xnc, rime_autoconv_ratio, ssati_nuc, ssatw_nuc
+    logical, dimension(:), intent(in) :: l_qi !! cloud ice present
+    real(wp), dimension(:), intent(in) :: cf_rhi !! critical relative humidity for ice cloud fraction
+    real(wp) :: rate_max, tempc, xni, xnc, rime_autoconv_ratio, ssati_nuc, ssatw_nuc, new_ice_frac
     integer :: k, nz, idx_in, idx_r, idx_r1, idx_tc, idx_c, idx_n
 
     nz = size(qv)
@@ -4067,10 +4071,18 @@ module module_mp_tempo_main
             tend%pni_iha(k) = tend%pri_iha(k)/(xm0i*0.1_wp)
           endif
         endif 
-        tend%pni_iha(k) = tend%pni_iha(k) !* qifrac1d(k)
-        tend%pri_iha(k) = tend%pri_iha(k) !* qifrac1d(k)
-        tend%pni_inu(k) = tend%pni_inu(k) !* qifrac1d(k)
-        tend%pri_inu(k) = tend%pri_inu(k) !* qifrac1d(k)
+        ! with cloud fraction on, new ice in a grid box without ice only covers the fraction set
+        ! in ice_cloud_fraction (top-hat PDF above the nucleation threshold); nucleation gives a
+        ! number per volume, so the grid-mean number and mass are scaled by that fraction and the
+        ! in-cloud number equals the nucleated number
+        if (cldfra .and. .not. l_qi(k)) then
+          new_ice_frac = max(cf_low, min((ssati(k) + 1._wp + (1._wp-cf_rhi(k)) - &
+            (1._wp + demott_nuc_ssati)) / (2._wp*(1._wp-cf_rhi(k))), 1._wp))
+          tend%pni_inu(k) = tend%pni_inu(k) * new_ice_frac
+          tend%pri_inu(k) = tend%pri_inu(k) * new_ice_frac
+          tend%pni_iha(k) = tend%pni_iha(k) * new_ice_frac
+          tend%pri_iha(k) = tend%pri_iha(k) * new_ice_frac
+        endif
         tend%pri_wfz(k) = tend%pri_wfz(k) * qcfrac1d(k)
         tend%pni_wfz(k) = tend%pni_wfz(k) * qcfrac1d(k)
       endif 
