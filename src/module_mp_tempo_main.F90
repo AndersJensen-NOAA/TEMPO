@@ -814,7 +814,14 @@ module module_mp_tempo_main
      endif
       tten(k) = tten(k) + lsub*ocp(k)*tend%prw_ini(k)
 
-      qifracten(k) = qifracten(k) + tend%pra_ini(k)
+      if (qi1d(k) <= r1) then
+        ! no ice at the start of the step: pra_ini is the fraction of the new ice. The ice checks
+        ! since the microphysics already saw the new ice mass with no fraction and set the floor
+        ! (cf_low), so the new fraction replaces it rather than adding to it
+        if (tend%pra_ini(k) > 0._dp) qia1d(k) = min(real(tend%pra_ini(k), kind=wp)*dt, 1._wp)
+      else
+        qifracten(k) = qifracten(k) + tend%pra_ini(k)
+      endif
         
       qvten(k) = qvten(k) - tend%prw_ini(k)
       qiten(k) = qiten(k) + tend%prw_ini(k)
