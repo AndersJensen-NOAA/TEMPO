@@ -65,7 +65,8 @@ module module_mp_tempo_main
       prw_vcd, pnc_wcd, prv_rev, pnr_rev, & ! condensation/evaporation
       pna_rca, pna_sca, pna_gca, pnd_rcd, pnd_scd, pnd_gcd, & ! aerosol
       prw_sgi, prw_sbl, prw_slw, prw_sge, pnc_sgs, pnc_sbl, & ! cloud fraction
-      pra_sgi, pra_sbl, pra_slw, pra_sge, pra_ini, prw_ini, pni_ini ! cloud fraction
+      pra_sgi, pra_sbl, pra_slw, pra_sge, pra_ini, prw_ini, pni_ini, & ! cloud fraction
+      pra_wcd, pra_ide, pra_ifs, pra_wsd, pra_isb, pra_iml, pra_wfz ! cloud fraction only
   end type
 
   interface get_cloud_number
@@ -153,6 +154,8 @@ module module_mp_tempo_main
     real(wp), dimension(kts:kte) :: frac_sedi_scratch !! discarded tendency from cloud fraction sedimentation
     real(wp) :: cf_overhang !! ice cloud overhanging clear air below (PC2 eq. 14)
     real(wp), dimension(kts:kte) :: qia_start !! ice fraction before the fall-streak update
+    real(wp), dimension(kts:kte) :: frac_before !! liquid fraction before sedimentation
+    real(wp) :: frac_inc !! in-place cloud fraction increment
     real(wp), parameter :: fall_streak_shear = 1.5e-4_wp !! assumed wind shear for ice fall streaks \([s^{-1}]\) (PC2)
     real(wp), dimension(:), allocatable :: xncx, xngx, xqbx, ncsave !! temporary arrays
 
@@ -161,7 +164,7 @@ module module_mp_tempo_main
     integer :: substeps_sedi, ktop_sedi, n !! sedimentation substepping variables
     real(wp) :: semi_sedi_factor !! semi-lagrangian sedimentation factor
 
-    real(dp), target, dimension(kts:kte, 95) :: tend_work !! array to store tendencies
+    real(dp), target, dimension(kts:kte, 102) :: tend_work !! array to store tendencies
     
     ! local variables
     real(wp) :: tempc, tc0, odt, hgt, hgt_cf, sgs_nc, uval
@@ -311,6 +314,15 @@ module module_mp_tempo_main
     tend%prw_ini => tend_work(:, 93)
     tend%pnc_sbl => tend_work(:, 94)
     tend%pni_ini => tend_work(:, 95)
+
+    ! cloud fraction only (rates; the in-place updates record their increment / dt)
+    tend%pra_wcd => tend_work(:, 96)
+    tend%pra_ide => tend_work(:, 97)
+    tend%pra_ifs => tend_work(:, 98)
+    tend%pra_wsd => tend_work(:, 99)
+    tend%pra_isb => tend_work(:, 100)
+    tend%pra_iml => tend_work(:, 101)
+    tend%pra_wfz => tend_work(:, 102)
 
     ! zero out all mp tendencies
     tend_work = 0._dp
@@ -699,11 +711,13 @@ module module_mp_tempo_main
 
           
           if (rc(k) > r1) then
-             qcfracten(k) = qcfracten(k) + ((1.+tend%prw_vcd(k)*rho(k)*dt/rc(k))**0.5 - 1.) * odt * qca1d(k)
+             tend%pra_wcd(k) = ((1.+tend%prw_vcd(k)*rho(k)*dt/rc(k))**0.5 - 1.) * odt * qca1d(k)
+             qcfracten(k) = qcfracten(k) + tend%pra_wcd(k)
           else
              ! new cloud from condensation starts at a fraction of 0.25 (rate, so 0.25*odt)
              if (tend%prw_vcd(k)*qca1d(k) > r1) then
-                qcfracten(k) = qcfracten(k) + 0.25_wp*odt
+                tend%pra_wcd(k) = 0.25_wp*odt
+                qcfracten(k) = qcfracten(k) + tend%pra_wcd(k)
              endif
           endif
        endif
@@ -796,7 +810,8 @@ module module_mp_tempo_main
          subl_loss = max(0._dp, -tend%pri_ide(k))*dt
          if (subl_loss > 0._wp) then
            qi_grid_after = ri(k)*qia1d(k)
-           qifracten(k) = qifracten(k) + (sqrt(qi_grid_after/(qi_grid_after + subl_loss)) - 1._wp) * odt * qia1d(k)
+           tend%pra_ide(k) = (sqrt(qi_grid_after/(qi_grid_after + subl_loss)) - 1._wp) * odt * qia1d(k)
+           qifracten(k) = qifracten(k) + tend%pra_ide(k)
          endif
       endif
       
@@ -1048,8 +1063,9 @@ module module_mp_tempo_main
           if (l_qi(k+1) .and. vtri(k+1) > eps) then
             cf_overhang = max(qia_start(k+1) - qia_start(k), 0._wp) + &
               fall_streak_shear*dz1d(k)/vtri(k+1)
-            qia1d(k) = qia1d(k) + min(cf_overhang, 1._wp - qia_start(k)) * &
-              min(vtri(k+1)*dt/dz1d(k), 1._wp)
+            frac_inc = min(cf_overhang, 1._wp - qia_start(k)) * min(vtri(k+1)*dt/dz1d(k), 1._wp)
+            qia1d(k) = qia1d(k) + frac_inc
+            tend%pra_ifs(k) = frac_inc*odt
           endif
         enddo
       endif
@@ -1065,8 +1081,12 @@ module module_mp_tempo_main
       call sedimentation(xr=nc, vt=vtnc, dz1d=dz1d, rho=rho, xten=ncten, limit=r2, &
         steps=substeps_sedi, ktop_sedi=ktop_sedi, dt=dt)
       ! fraction updated in place only (see ice above)
-      if (cf_on) call sedimentation(xr=qca1d, vt=vtrc, dz1d=dz1d, rho=rho, xten=frac_sedi_scratch, limit=cf_low, &
-        steps=substeps_sedi, ktop_sedi=ktop_sedi, dt=dt)
+      if (cf_on) then
+        frac_before = qca1d
+        call sedimentation(xr=qca1d, vt=vtrc, dz1d=dz1d, rho=rho, xten=frac_sedi_scratch, limit=cf_low, &
+          steps=substeps_sedi, ktop_sedi=ktop_sedi, dt=dt)
+        tend%pra_wsd = (qca1d - frac_before)*odt
+      endif
     endif 
 
     if (cf_on) then
@@ -1091,7 +1111,7 @@ module module_mp_tempo_main
       call freeze_cloud_melt_ice(temp=temp, rho=rho, ocp=ocp, lvap=lvap, &
         qi1d=qi1d, ni1d=ni1d, qiten=qiten, niten=niten, qc1d=qc1d, nc1d=nc1d, &
         qcten=qcten, ncten=ncten, tten=tten, ncsave=ncsave, dt=dt, odt=odt, &
-        qcfrac1d=qca1d, qifrac1d=qia1d)
+        qcfrac1d=qca1d, qifrac1d=qia1d, tend=tend)
 
       if (cf_on) then
         xrx = qc1d
@@ -1127,7 +1147,9 @@ module module_mp_tempo_main
 
         ! snow present with cloud ice: raise the ice fraction toward the snow-based estimate
         if ((qi1d(k) + qs1d(k) > 1.e-4) .and. (qi1d(k) > 1.e-9) .and. qia1d(k) < 0.9) then
+           frac_inc = qia1d(k)
            qia1d(k) = min(qia1d(k) + max(5.57_wp*(1000._wp*qs1d(k))**(0.78_wp), cf_low), 0.9_wp)
+           tend%pra_isb(k) = (qia1d(k) - frac_inc)*odt
         endif
       endif
    enddo
@@ -3117,7 +3139,7 @@ module module_mp_tempo_main
 
 
   subroutine freeze_cloud_melt_ice(temp, rho, ocp, lvap, qi1d, ni1d, qiten, niten, &
-    qc1d, nc1d, qcten, ncten, tten, ncsave, dt, odt, qcfrac1d, qifrac1d)
+    qc1d, nc1d, qcten, ncten, tten, ncsave, dt, odt, qcfrac1d, qifrac1d, tend)
     ! freezes all cloud water and melts all cloud ice instantly given the temperature
     use module_mp_tempo_params, only : t0, lfus, lsub, hgfrz, nt_c_l
 
@@ -3126,7 +3148,8 @@ module module_mp_tempo_main
     real(wp), dimension(:), intent(inout) :: qiten, niten, qcten, ncten, tten, qcfrac1d, &
       qifrac1d
     real(wp), dimension(:), intent(in), optional :: nc1d, ncsave
-    real(wp) :: xri, xrc, lfus2, xnc
+    type(ty_tend), intent(inout) :: tend
+    real(wp) :: xri, xrc, lfus2, xnc, frac_old
     integer :: k, nz
 
     nz = size(temp)
@@ -3136,7 +3159,9 @@ module module_mp_tempo_main
       if ((temp(k) > t0) .and. (xri > 0._wp)) then
         qcten(k) = qcten(k) + xri*odt
         ncten(k) = ncten(k) + ni1d(k)*odt
+        frac_old = qcfrac1d(k)
         qcfrac1d(k) = max(qcfrac1d(k), qifrac1d(k))
+        tend%pra_iml(k) = (qcfrac1d(k) - frac_old)*odt
         qiten(k) = qiten(k) - xri*odt
         niten(k) = -ni1d(k)*odt
         tten(k) = tten(k) - lfus*ocp(k)*xri*odt
@@ -3154,7 +3179,9 @@ module module_mp_tempo_main
         endif
         qiten(k) = qiten(k) + xrc*odt
         niten(k) = niten(k) + xnc*odt
+        frac_old = qifrac1d(k)
         qifrac1d(k) = max(qcfrac1d(k), qifrac1d(k))
+        tend%pra_wfz(k) = (qifrac1d(k) - frac_old)*odt
         qcten(k) = qcten(k) - xrc*odt
         ncten(k) = ncten(k) - xnc*odt
         tten(k) = tten(k) + lfus2*ocp(k)*xrc*odt
