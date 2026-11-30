@@ -64,7 +64,7 @@ module module_mp_tempo_main
       pni_sci, prs_sci, & ! snow-ice
       prw_vcd, pnc_wcd, prv_rev, pnr_rev, & ! condensation/evaporation
       pna_rca, pna_sca, pna_gca, pnd_rcd, pnd_scd, pnd_gcd, & ! aerosol
-      prw_sgi, prw_sbl, prw_slw, prw_sge, pnc_sgs, & ! cloud fraction
+      prw_sgi, prw_sbl, prw_slw, prw_sge, pnc_sgs, pnc_sbl, & ! cloud fraction
       pra_sgi, pra_sbl, pra_slw, pra_sge, pra_ini, prw_ini ! cloud fraction
   end type
 
@@ -161,7 +161,7 @@ module module_mp_tempo_main
     integer :: substeps_sedi, ktop_sedi, n !! sedimentation substepping variables
     real(wp) :: semi_sedi_factor !! semi-lagrangian sedimentation factor
 
-    real(dp), target, dimension(kts:kte, 93) :: tend_work !! array to store tendencies
+    real(dp), target, dimension(kts:kte, 94) :: tend_work !! array to store tendencies
     
     ! local variables
     real(wp) :: tempc, tc0, odt, hgt, hgt_cf, sgs_nc, uval
@@ -309,6 +309,7 @@ module module_mp_tempo_main
     tend%pnc_sgs => tend_work(:, 91)
     tend%pra_ini => tend_work(:, 92)
     tend%prw_ini => tend_work(:, 93)
+    tend%pnc_sbl => tend_work(:, 94)
 
     ! zero out all mp tendencies
     tend_work = 0._dp
@@ -797,20 +798,23 @@ module module_mp_tempo_main
          endif
       endif
       
+      ! subgrid PBL cloud: where the PBL scheme has partial cloud (qcfrac_bl) and there is no
+      ! resolved condensate, add cloud with that fraction and the water content from the
+      ! Gultepe and Isaac (2007) relation, with activated droplets
       if (qcfrac_bl1d(k) > 0.05 .and. qcfrac_bl1d(k) < 0.5 .and. temp(k) > 253.15 .and. &
         qcten_bl1d(k) > r1 .and. (ri(k)/rho(k)+rc(k)/rho(k)+rr(k)/rho(k)+qcten(k)*dt+qiten(k)*dt+qrten(k)*dt) <= r1) then
-         qcfracten(k) = qcfracten(k) + max(qcfrac_bl1d(k) * odt, 0.075*odt)
-         qcten(k) = qcten(k) + (qcfrac_bl1d(k)**(1./0.78))/5.57/1000.*odt
-         qvten(k) = qvten(k) - (qcfrac_bl1d(k)**(1./0.78))/5.57/1000.*odt         
-
+         tend%pra_sbl(k) = max(qcfrac_bl1d(k) * odt, 0.075*odt)
+         tend%prw_sbl(k) = (qcfrac_bl1d(k)**(1./0.78))/5.57/1000.*odt ! kg/kg/s
          sgs_nc = max(max(qcfrac_bl1d(k), 0.1)*nt_c_min, activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)))
          if (present(nc1d)) then
-            ncten(k) = ncten(k) + 0.5_wp*(sgs_nc/rho(k)-nc1d(k) + abs(sgs_nc/rho(k)-nc1d(k)))*odt
+            tend%pnc_sbl(k) = 0.5_wp*(sgs_nc/rho(k)-nc1d(k) + abs(sgs_nc/rho(k)-nc1d(k)))*odt
          endif
-           
-         tten(k) = tten(k) + lvap(k)*ocp(k) * &
-              ( (qcfrac_bl1d(k)**(1./0.78))/5.57/1000.*odt )
 
+         qcfracten(k) = qcfracten(k) + tend%pra_sbl(k)
+         qcten(k) = qcten(k) + tend%prw_sbl(k)
+         qvten(k) = qvten(k) - tend%prw_sbl(k)
+         ncten(k) = ncten(k) + tend%pnc_sbl(k)
+         tten(k) = tten(k) + lvap(k)*ocp(k) * tend%prw_sbl(k)
       endif
       
     enddo 
