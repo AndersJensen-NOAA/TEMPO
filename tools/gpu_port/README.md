@@ -37,3 +37,24 @@ tools/gpu_port/bfb_compare.py /tmp/ref /tmp/new
 
 A run takes under a minute. Two runs of the same commit compare bit for bit
 (checked on `tempo_v3.3.0-rc.1` with gfortran 12.4).
+
+## Fixes for PR 40
+
+`pr40_cpu_bfb_fixes.patch` applies to the PR 40 commit `da72bb2`. With it,
+the PR builds and passes CI's tests, and its CPU output matches its base
+(`2856696`) bit for bit in all 52 output files. It fixes:
+
+| Change | Why |
+| --- | --- |
+| `Makefile.gfortran`: `main.o` and `driver.o` depend on `module_mp_nvtx.o` | The CI failure: `main.F90` compiled before the module it uses |
+| `tables.F90`: `get_version(tempo_version)` | `get_version` lost its `verbose_flag` argument |
+| `run_tempo_tests.F90`: drop the second `sedi_tests` declaration | Duplicate declaration does not compile |
+| `tests.F90`: `../test/data/` paths | CI runs from `rundir_tests/` |
+| `main.F90`: test `present()` before reading `column_mp_active` and `n` | Absent optional arguments were read; crashes under `-fcheck=all` |
+| `params.F90`: restore `roverrv = rdry / rv` | Without it `roverrv` is 0.622 instead of 0.62197, changing air density by 8e-7 |
+| `main.F90`: remove the fall-speed recompute and check-and-update between Eulerian sedimentation substeps, for rain and graupel | The base has this code commented out; the PR re-enabled it. It changed graupel precipitation by up to 59%. |
+| `main.F90`: Eulerian `sedimentation` uses the net flux `(sed_r(k+1)-sed_r(k))` again | Splitting it into two updates changed results at rounding level |
+
+The patch does not change the `(k,i,j)` host interface or restore
+`land_input`; those need agreement with the author.
+

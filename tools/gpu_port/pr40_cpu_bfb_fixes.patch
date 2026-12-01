@@ -1,0 +1,241 @@
+diff --git a/Makefile.gfortran b/Makefile.gfortran
+index a0fd5b6..52b8727 100644
+--- a/Makefile.gfortran
++++ b/Makefile.gfortran
+@@ -131,4 +131,6 @@ $(tools_dir)/build_tables.o: $(src_dir)/module_mp_tempo_params.o
+ $(tools_dir)/build_tables.o: $(src_dir)/module_mp_tempo_tables.o
+ 
+ clean:
+-	rm -rf $(src_dir)/*.o $(src_dir)/*.mod $(test_dir)/*.o $(test_dir)/*.mod $(unittest_dir)/*.o $(unittest_dir)/*.mod $(tools_dir)/*.o $(tools_dir)/*.mod $(tempo_lib) $(unittest_exe) $(tempotest_exe) $(tables_exe)
+\ No newline at end of file
++	rm -rf $(src_dir)/*.o $(src_dir)/*.mod $(test_dir)/*.o $(test_dir)/*.mod $(unittest_dir)/*.o $(unittest_dir)/*.mod $(tools_dir)/*.o $(tools_dir)/*.mod $(tempo_lib) $(unittest_exe) $(tempotest_exe) $(tables_exe)
++$(src_dir)/module_mp_tempo_main.o : $(src_dir)/module_mp_nvtx.o
++$(src_dir)/module_mp_tempo_driver.o : $(src_dir)/module_mp_nvtx.o
+diff --git a/src/module_mp_tempo_main.F90 b/src/module_mp_tempo_main.F90
+index 9b06da7..b2af477 100644
+--- a/src/module_mp_tempo_main.F90
++++ b/src/module_mp_tempo_main.F90
+@@ -1196,29 +1196,6 @@ module module_mp_tempo_main
+           column_mp_active, qr_col_any, n)
+ 
+         !! column_j3a2_vt: zero rain fallspeed workspace between substeps
+-        !$acc parallel
+-        !$acc loop gang collapse(2) private(k)
+-        do j = TEMPO_JTS, TEMPO_JTE
+-          do i = TEMPO_ITS, TEMPO_ITE
+-            if (column_mp_active(i,j) .and. qr_col_any(i,j) .and. n <= substeps_sedi(i,j)) then
+-              do k = kts, kte+1
+-                vtrr(k,i,j) = 0._wp
+-                vtnr(k,i,j) = 0._wp
+-              enddo
+-            endif
+-          enddo
+-        enddo
+-        !$acc end parallel
+-
+-        !! column_j3a2_check: rain check and update between substeps
+-        call rain_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qr, qr3d, nr3d, rr, nr, qrten, nrten, ilamr, mvd_r, &
+-          column_mp_active=column_mp_active, update_qr_nr_state=.false., substep_mode=.true., col_any=qr_col_any, n=n, &
+-          substeps_sedi=substeps_sedi)
+-
+-        !! column_j3a2_fallspeed: rain fallspeed for next substep
+-        call rain_fallspeed(kts, kte, its, ite, jts, jte, dt, rhof, l_qr, rr, ilamr, dz3d, vtrr, vtnr, substeps_sedi, ktop_sedi, &
+-          column_mp_active, substep_mode=.true., col_any=qr_col_any, n=n)
+-
+       enddo
+     endif
+     call nvtx_range_pop()
+@@ -1361,41 +1338,6 @@ module module_mp_tempo_main
+         call sedimentation(kts, kte, its, ite, jts, jte, dz3d, rho, rb, qbten, vtrg, substeps_sedi, ktop_sedi, &
+           meters3_to_liters*r1/rho_g(nrhg), dt, column_mp_active, qg_col_any, n)
+ 
+-        !! column_j3b2_vt: zero graupel fallspeed workspace between substeps
+-        !$acc parallel
+-        !$acc loop gang collapse(2) private(k)
+-        do j = TEMPO_JTS, TEMPO_JTE
+-          do i = TEMPO_ITS, TEMPO_ITE
+-            if (column_mp_active(i,j) .and. qg_col_any(i,j) .and. n <= substeps_sedi(i,j)) then
+-              do k = kts, kte+1
+-                vtrg(k,i,j) = 0._wp
+-                vtng(k,i,j) = 0._wp
+-              enddo
+-            endif
+-          enddo
+-        enddo
+-        !$acc end parallel
+-
+-        !! column_j3b2_check: graupel check and update between substeps
+-        if (present(ng3d) .and. present(qb3d)) then
+-          call graupel_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qg, qg3d, rg, ng, rb, idx_bg, qgten, ngten, &
+-            qbten, ilamg, mvd_g, column_mp_active, update_qg_ng_qb_state=.false., ng3d=ng3d, qb3d=qb3d, substep_mode=.true., &
+-            col_any=qg_col_any, n=n, substeps_sedi=substeps_sedi)
+-        else
+-          call graupel_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qg, qg3d, rg, ng, rb, idx_bg, qgten, ngten, &
+-            qbten, ilamg, mvd_g, column_mp_active, update_qg_ng_qb_state=.false., substep_mode=.true., col_any=qg_col_any, n=n, &
+-            substeps_sedi=substeps_sedi)
+-        endif
+-
+-        !! column_j3b2_fallspeed: graupel fallspeed for next substep
+-        if (present(qb3d)) then
+-          call graupel_fallspeed(kts, kte, its, ite, jts, jte, dt, rhof, rho, visco, l_qg, rg, rb, idx_bg, ilamg, dz3d, &
+-            vtrg, vtng, substeps_sedi, ktop_sedi, column_mp_active, qb3d=qb3d, substep_mode=.true., col_any=qg_col_any, n=n)
+-        else
+-          call graupel_fallspeed(kts, kte, its, ite, jts, jte, dt, rhof, rho, visco, l_qg, rg, rb, idx_bg, ilamg, dz3d, &
+-            vtrg, vtng, substeps_sedi, ktop_sedi, column_mp_active, substep_mode=.true., col_any=qg_col_any, n=n)
+-        endif
+-
+       enddo
+     endif
+     call nvtx_range_pop()
+@@ -1813,7 +1755,7 @@ module module_mp_tempo_main
+     real(wp), dimension(kts:kte, TEMPO_ITS:TEMPO_ITE, TEMPO_JTS:TEMPO_JTE), intent(in), optional :: nwfa3d, nifa3d
+     logical, dimension(TEMPO_ITS:TEMPO_ITE, TEMPO_JTS:TEMPO_JTE), intent(in), optional :: column_mp_active
+     integer :: i, j, k
+-    logical :: use_cmp, use_nwfa3d, use_nifa3d
++    logical :: use_cmp, use_nwfa3d, use_nifa3d, cmp_ok
+ 
+     use_cmp = present(column_mp_active)
+     use_nwfa3d = present(nwfa3d)
+@@ -1824,7 +1766,9 @@ module module_mp_tempo_main
+     do j = TEMPO_JTS, TEMPO_JTE
+       do i = TEMPO_ITS, TEMPO_ITE
+         do k = kts, kte
+-          if (.not. use_cmp .or. column_mp_active(i,j)) then
++          cmp_ok = .true.
++          if (use_cmp) cmp_ok = column_mp_active(i,j)
++          if (cmp_ok) then
+             if (use_nwfa3d) then
+               nwfa(k,i,j) = (nwfa3d(k,i,j)+nwfaten(k,i,j)*dt)*rho(k,i,j)
+             endif
+@@ -2695,16 +2639,18 @@ module module_mp_tempo_main
+     integer :: i, j, k, ktop, steps
+     real(wp) :: odz, orho
+     real(wp) :: sed_r(kts:kte)
+-    logical :: use_n
++    logical :: use_n, n_ok
+ 
+     use_n = present(n)
+ 
+     !$acc parallel
+-    !$acc loop gang collapse(2) private(sed_r, ktop, steps, odz, orho, k)
++    !$acc loop gang collapse(2) private(sed_r, ktop, steps, odz, orho, k, n_ok)
+     do j = TEMPO_JTS, TEMPO_JTE
+       do i = TEMPO_ITS, TEMPO_ITE
+         if (column_mp_active(i,j) .and. col_any(i,j)) then
+-          if (.not. use_n .or. n <= substeps_sedi(i,j)) then
++          n_ok = .true.
++          if (use_n) n_ok = (n <= substeps_sedi(i,j))
++          if (n_ok) then
+ 
+             steps = substeps_sedi(i,j)
+             ktop = ktop_sedi(i,j)
+@@ -2723,11 +2669,8 @@ module module_mp_tempo_main
+             do k = ktop, kts, -1
+               odz = 1._wp/dz3d(k,i,j)
+               orho = 1._wp/rho(k,i,j)
+-              xten(k,i,j) = xten(k,i,j) + (sed_r(k+1))*(1._wp/dz3d(k,i,j))*(1._wp/real(steps, kind=wp))/rho(k,i,j)
+-              xten(k,i,j) = xten(k,i,j) - (sed_r(k))*odz*(1._wp/real(steps, kind=wp))*orho
+-
+-              xr(k,i,j) = max(limit, xr(k,i,j) + (sed_r(k+1))*(1._wp/dz3d(k,i,j))*dt*(1._wp/real(steps, kind=wp)))
+-              xr(k,i,j) = max(limit, xr(k,i,j) - (sed_r(k))*odz*dt*(1._wp/real(steps, kind=wp)))
++              xten(k,i,j) = xten(k,i,j) + (sed_r(k+1)-sed_r(k))*odz*(1._wp/real(steps, kind=wp))*orho
++              xr(k,i,j) = max(limit, xr(k,i,j) + (sed_r(k+1)-sed_r(k))*odz*dt*(1._wp/real(steps, kind=wp)))
+             enddo
+ 
+             if (present(precip)) then
+diff --git a/src/module_mp_tempo_params.F90 b/src/module_mp_tempo_params.F90
+index a567fb1..e6dfd44 100644
+--- a/src/module_mp_tempo_params.F90
++++ b/src/module_mp_tempo_params.F90
+@@ -475,6 +475,7 @@ module module_mp_tempo_params
+ 
+     lfus = lsub - lvap0
+     olfus = 1.0_wp / lfus
++    roverrv = rdry / rv
+     orv = 1.0_wp / rv
+     rho_not = 101325.0_wp / (rdry*298.0_wp)
+     rho_not0 = 101325.0_wp / (rdry*t0)
+diff --git a/src/module_mp_tempo_tables.F90 b/src/module_mp_tempo_tables.F90
+index 33d70ac..f2a614d 100644
+--- a/src/module_mp_tempo_tables.F90
++++ b/src/module_mp_tempo_tables.F90
+@@ -38,7 +38,7 @@ module module_mp_tempo_tables
+     num_proc = build_tables_num_proc
+ 
+     ! get tempo version from readme file
+-    call get_version(tempo_version, tempo_cfgs%verbose)
++    call get_version(tempo_version)
+ 
+ #ifdef build_tables_with_mpi
+       if (tempo_cfgs%verbose) write(*,'(A,I4,A)') 'tempo_build_tables() --- building lookup tables with MPI and', num_proc, ' process(es)'
+diff --git a/test/run_tempo_tests.F90 b/test/run_tempo_tests.F90
+index 992bd03..d793c66 100644
+--- a/test/run_tempo_tests.F90
++++ b/test/run_tempo_tests.F90
+@@ -10,8 +10,6 @@ program run_tempo_tests
+ 
+   real, dimension(7) :: sedi_tests = &
+     [1., 10., 20., 60., 120., 300., 600.]
+-  real, dimension(1) :: sedi_tests = &
+-    [20.]
+   integer :: t, ncells, nargs, i, nout, stride
+   character(len=32) :: arg
+   character(len=160) :: nvtx_lbl
+diff --git a/test/tests.F90 b/test/tests.F90
+index 74ed79a..903bbca 100644
+--- a/test/tests.F90
++++ b/test/tests.F90
+@@ -104,7 +104,7 @@ module tests
+     ! read input file
+     call nvtx_range_push('test_graupel_sedimentation_read_input')
+     io1 = 11
+-    open (io1, file='test/data/mpas_59lev_test.txt', status='old')
++    open (io1, file='../test/data/mpas_59lev_test.txt', status='old')
+     read(io1,*) ! header
+     do k = 1, nz
+       read(io1,*) klevs_in(k), qv_in(k), qc_in(k), qr_in(k), qi_in(k), qs_in(k), &
+@@ -285,7 +285,7 @@ module tests
+     ! read input file
+     call nvtx_range_push('test_snow_sedimentation_read_input')
+     io1 = 11
+-    open (io1, file='test/data/mpas_59lev_test.txt', status='old')
++    open (io1, file='../test/data/mpas_59lev_test.txt', status='old')
+     read(io1,*) ! header
+     do k = 1, nz
+       read(io1,*) klevs_in(k), qv_in(k), qc_in(k), qr_in(k), qi_in(k), qs_in(k), &
+@@ -450,7 +450,7 @@ module tests
+     ! read input file
+     call nvtx_range_push('test_cloud_number_aerosolaware_read_input')
+     io1 = 11
+-    open (io1, file='test/data/mpas_59lev_test.txt', status='old')
++    open (io1, file='../test/data/mpas_59lev_test.txt', status='old')
+     read(io1,*) ! header
+     do k = 1, nz
+       read(io1,*) klevs_in(k), qv_in(k), qc_in(k), qr_in(k), qi_in(k), qs_in(k), &
+@@ -610,7 +610,7 @@ module tests
+     ! read input file
+     call nvtx_range_push('test_cloud_number_non_aerosolaware_read_input')
+     io1 = 11
+-    open (io1, file='test/data/mpas_59lev_test.txt', status='old')
++    open (io1, file='../test/data/mpas_59lev_test.txt', status='old')
+     read(io1,*) ! header
+     do k = 1, nz
+       read(io1,*) klevs_in(k), qv_in(k), qc_in(k), qr_in(k), qi_in(k), qs_in(k), &
+@@ -773,7 +773,7 @@ module tests
+     ! read input file
+     call nvtx_range_push('test_cloud_number_ml_read_input')
+     io1 = 11
+-    open (io1, file='test/data/mpas_59lev_test.txt', status='old')
++    open (io1, file='../test/data/mpas_59lev_test.txt', status='old')
+     read(io1,*) ! header
+     do k = 1, nz
+       read(io1,*) klevs_in(k), qv_in(k), qc_in(k), qr_in(k), qi_in(k), qs_in(k), &
+@@ -937,7 +937,7 @@ module tests
+     ! read input file
+     call nvtx_range_push('test_ml_cloud_effective_radius_read_input')
+     io1 = 11
+-    open (io1, file='test/data/mpas_59lev_test.txt', status='old')
++    open (io1, file='../test/data/mpas_59lev_test.txt', status='old')
+     read(io1,*) ! header
+     do k = 1, nz
+       read(io1,*) klevs_in(k), qv_in(k), qc_in(k), qr_in(k), qi_in(k), qs_in(k), &
