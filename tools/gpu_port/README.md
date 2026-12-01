@@ -38,6 +38,55 @@ tools/gpu_port/bfb_compare.py /tmp/ref /tmp/new
 A run takes under a minute. Two runs of the same commit compare bit for bit
 (checked on `tempo_v3.3.0-rc.1` with gfortran 12.4).
 
+## Multi-column check
+
+The CI tests use one column, so they never exercise the tiled code.
+`multicolumn_run.sh <rev|WORKTREE>` builds a commit and runs
+`multicolumn_check.F90`: a 3 x 2 tile inside a larger memory domain, each
+column with a different perturbed profile and land type, full physics with
+hail, for 30 timesteps and four configurations (aerosol-aware or not,
+semi-Lagrangian sedimentation or not). It runs every column on its own, then
+the whole tile, then the tile with `stride = 1`, and fails unless all three
+agree bit for bit and the halo columns are untouched. With
+`MC_STATE_OUT=<file>` it also saves the per-column results, so two builds can
+be compared with `cmp`:
+
+```bash
+MC_STATE_OUT=/tmp/rc.bin tools/gpu_port/multicolumn_run.sh tempo_v3.3.0-rc.1
+MC_STATE_OUT=/tmp/new.bin tools/gpu_port/multicolumn_run.sh WORKTREE
+cmp /tmp/rc.bin /tmp/new.bin
+```
+
+## Status of the port
+
+`src/` on this branch is the GPU code of PR 40 brought onto
+`tempo_v3.3.0-rc.1`. On CPU with gfortran 12.4 it matches rc.1 bit for bit
+in all 122 `run_tempo_tests` outputs and the unit tests (rc.1's unmodified
+tests), and in the multi-column check above. Anything not needed for the GPU
+behaves as in rc.1:
+
+- the public interface is rc.1's: `(i,k,j)` host arrays (converted in the
+  driver's existing copy into the `(k,i,j)` block workspace), `land_input`,
+  `tempo_cfgs` `intent(inout)`, `get_version(verbose_flag)`, `check_tables`,
+  `TEMPO_IGNORE_CONVERT_ARG`, error codes from `tempo_init`;
+- all physics from PRs 48-76 (diagnostic hail, rime density, wet growth,
+  depletion scaling, `rhon`, ice substeps and the rest).
+
+Not yet checked: any GPU build or run (nvfortran `-acc`), and host models.
+
+Deviations from the base found in PR 40 and fixed here, in addition to the
+patch below:
+
+| Deviation in PR 40 | Effect |
+| --- | --- |
+| First-step aerosol and graupel initialization ran only in the first column of the first call | Other columns never initialized |
+| Cloud condensation and ice nucleation always took the aerosol-aware branch | Wrong results when the host is not aerosol-aware |
+| Cloud condensation used `exit` instead of `cycle` at RH = 100% | Levels above skipped |
+| `snow_fallspeed` declared the rain fall speed `kts:kte` instead of `kts:kte+1` | In a multi-column tile, every column after the first read shifted values |
+| The tendency workspace was sized by the first call and shared between threads | Out-of-bounds writes when a later tile is larger; not thread safe for OpenMP hosts |
+| Riming `vtboost` slope 0.016 and graupel melting ventilation 0.2 (base 0.014, 0.28) | Physics change |
+| Gamma functions stopped the model on non-convergence; `land_input`, `check_tables`, `get_nc_val` removed | Non-GPU regressions |
+
 ## Fixes for PR 40
 
 `pr40_cpu_bfb_fixes.patch` applies to the PR 40 commit `da72bb2`. With it,
@@ -55,6 +104,6 @@ the PR builds and passes CI's tests, and its CPU output matches its base
 | `main.F90`: remove the fall-speed recompute and check-and-update between Eulerian sedimentation substeps, for rain and graupel | The base has this code commented out; the PR re-enabled it. It changed graupel precipitation by up to 59%. |
 | `main.F90`: Eulerian `sedimentation` uses the net flux `(sed_r(k+1)-sed_r(k))` again | Splitting it into two updates changed results at rounding level |
 
-The patch does not change the `(k,i,j)` host interface or restore
-`land_input`; those need agreement with the author.
+The patch is a record of the minimal fixes to PR 40 as submitted; the ported
+code in `src/` already includes them.
 
