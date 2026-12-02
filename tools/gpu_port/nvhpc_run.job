@@ -1,0 +1,119 @@
+#!/bin/bash
+#SBATCH --job-name=tempo_gpu
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --time=01:00:00
+#SBATCH --output=tempo_gpu.%j.out
+#
+# Run TEMPO's tests on a GPU node with the two builds from nvhpc_build.sh,
+# and compare GPU with CPU. Account, partition, QOS and GPU go on the command
+# line; the tests use one GPU:
+#
+#   sbatch -A <account> -p u1-h100 -q gpu --gpus=h100:1 \
+#     --export=ALL,BUILD_DIR=<build_dir> tools/gpu_port/nvhpc_run.job
+#
+# Load the same NVIDIA HPC SDK module before sbatch (--export=ALL passes the
+# environment on), or set NVHPC_MODULE to have the job load it.
+#
+# Environment (defaults in brackets):
+#   BUILD_DIR     the directory nvhpc_build.sh built in [<submit dir>/build_nvhpc]
+#   NCOLS         tile size for the multi-column runs, NCOLS x NCOLS columns [10]
+#   NCOLS_GPU_BIG larger tile for GPU timing only; 0 skips it [40]
+#   NVHPC_MODULE  module to load in the job, e.g. nvhpc/24.5 [none]
+#
+# Results: <BUILD_DIR>/results.<job id>/<run>/ (outputs + log); the summary is in
+# the job's output file, tempo_gpu.<job id>.out.
+set -uo pipefail
+
+if [ -n "${NVHPC_MODULE:-}" ]; then module load "$NVHPC_MODULE"; fi
+build=$(realpath "${BUILD_DIR:-${SLURM_SUBMIT_DIR:-$PWD}/build_nvhpc}")
+NCOLS=${NCOLS:-10}
+NCOLS_GPU_BIG=${NCOLS_GPU_BIG:-40}
+[ -x "$build/gpu/rundir_tests/run_tempo_tests" ] || { echo "error: no build in $build; run nvhpc_build.sh first" >&2; exit 1; }
+tables=$(cat "$build/TABLES_DIR")
+compare=$build/cpu/tools/gpu_port/bfb_compare.py
+results=$build/results.${SLURM_JOB_ID:-local}
+mkdir -p "$results"
+
+echo "=== $(date -u +%Y-%m-%dT%H:%M:%SZ) on $(hostname), job ${SLURM_JOB_ID:-none}"
+cat "$build/INFO"
+nvidia-smi --query-gpu=index,name,driver_version,memory.total --format=csv || echo "warning: nvidia-smi failed"
+echo "CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-unset}"
+
+failed=0
+# run <variant> <name> [run_tempo_tests options]: each run in a fresh directory
+# one level below the build tree, where the tests find ../test/data
+run() {
+  local variant=$1 name=$2; shift 2
+  local rd=$build/$variant/run_$name
+  rm -rf "$rd"; mkdir -p "$rd"
+  cp "$build/$variant/rundir_tests/run_tempo_tests" "$rd/"
+  for f in "$tables"/*; do ln -s "$f" "$rd/"; done
+  echo "--- $variant $name: run_tempo_tests $*"
+  local t0=$SECONDS
+  if (cd "$rd" && ./run_tempo_tests "$@" > run.log 2>&1); then
+    echo "    finished in $((SECONDS - t0)) s"
+  else
+    echo "    FAILED after $((SECONDS - t0)) s; last lines of $rd/run.log:"; tail -15 "$rd/run.log" | sed 's/^/    /'
+    failed=1
+  fi
+  mkdir -p "$results/$name/output"
+  cp "$rd"/*.txt "$results/$name/output/" 2>/dev/null
+  cp "$rd/run.log" "$results/$name/"
+}
+
+# the GPU runs print a per-kernel time summary at exit (shows the kernels ran on the GPU)
+export NVCOMPILER_ACC_TIME=1
+
+run cpu cpu_c1
+run gpu gpu_c1
+run cpu cpu_c$NCOLS -c "$NCOLS"
+run gpu gpu_c$NCOLS -c "$NCOLS"
+run gpu gpu_c${NCOLS}_s1 -c "$NCOLS" -s 1
+if [ "$NCOLS_GPU_BIG" -gt 0 ]; then run gpu gpu_c$NCOLS_GPU_BIG -c "$NCOLS_GPU_BIG"; fi
+
+for variant in cpu gpu; do
+  rd=$build/$variant/run_multicolumn
+  rm -rf "$rd"; mkdir -p "$rd"
+  for f in "$tables"/*; do ln -s "$f" "$rd/"; done
+  echo "--- $variant multicolumn_check"
+  if (cd "$rd" && ../multicolumn_check > run.log 2>&1); then
+    echo "    $(tail -1 "$rd/run.log")"
+  else
+    echo "    FAILED; last lines of $rd/run.log:"; tail -15 "$rd/run.log" | sed 's/^/    /'
+    failed=1
+  fi
+  cp "$rd/run.log" "$results/multicolumn_$variant.log"
+done
+
+cmpr() {
+  echo "--- $1: $2 vs $3"
+  python3 "$compare" "$results/$2" "$results/$3" | sed 's/^/    /' | tail -${4:-25}
+}
+echo
+echo "=== Comparisons (outputs hold column (1,1) of every run)"
+echo "Expected bit for bit: the same build with different tile or block sizes."
+cmpr "CPU, 1 column vs tile" cpu_c1 cpu_c$NCOLS 3
+cmpr "GPU, 1 column vs tile" gpu_c1 gpu_c$NCOLS 3
+cmpr "GPU, whole tile vs one column per block" gpu_c$NCOLS gpu_c${NCOLS}_s1 3
+echo "Expected small differences (GPU math, fused multiply-add): CPU vs GPU."
+cmpr "CPU vs GPU" cpu_c1 gpu_c1 60
+if cmp -s "$build/cpu/run_multicolumn/mc_state.bin" "$build/gpu/run_multicolumn/mc_state.bin"; then
+  echo "--- multicolumn_check state: CPU and GPU identical"
+else
+  echo "--- multicolumn_check state: CPU and GPU differ (expected at rounding level)"
+fi
+
+echo
+echo "=== Timing: total compute time of all tests (s)"
+for d in "$results"/*/; do
+  n=$(basename "$d")
+  [ -f "$d/run.log" ] || continue
+  awk -v n="$n" '/compute time:/ {s += $(NF-1)} END {printf "    %-16s %10.3f\n", n, s}' "$d/run.log"
+done
+echo "Per-test times: grep 'compute time' $results/<run>/run.log"
+echo "GPU kernel times: end of $results/gpu_c$NCOLS/run.log"
+echo
+if [ $failed = 0 ]; then echo "=== all runs finished"; else echo "=== some runs FAILED"; fi
+echo "results in $results"
+exit $failed

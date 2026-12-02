@@ -76,6 +76,36 @@ MC_STATE_OUT=/tmp/new.bin tools/gpu_port/multicolumn_run.sh WORKTREE
 cmp /tmp/rc.bin /tmp/new.bin
 ```
 
+## GPU test with the NVIDIA HPC SDK
+
+`nvhpc_build.sh` builds the tests twice with nvfortran, for the CPU and with
+OpenACC for the GPU (H100 by default, `GPU_ARCH=cc90`). Run it on a login
+node. `nvhpc_run.job` then runs both on one GPU node and compares them:
+
+```bash
+module load nvhpc            # name and version: module avail nvhpc
+tools/gpu_port/nvhpc_build.sh
+sbatch -A <account> -p u1-h100 -q gpu --gpus=h100:1 \
+  --export=ALL,BUILD_DIR=$PWD/build_nvhpc tools/gpu_port/nvhpc_run.job
+```
+
+The job's output file (`tempo_gpu.<job id>.out`) has the summary:
+
+- one column vs an `NCOLS` x `NCOLS` tile (default 10), on CPU and on GPU,
+  and whole-tile blocks vs one column per block on GPU: these should be bit
+  for bit, since every column is computed independently;
+- CPU vs GPU: expect small differences (GPU math libraries, fused
+  multiply-add), which `bfb_compare.py` lists per file;
+- `multicolumn_check` on CPU and GPU (each must pass);
+- total compute time of each run, including a larger GPU-only tile
+  (`NCOLS_GPU_BIG`, default 40). `NVCOMPILER_ACC_TIME=1` adds a per-kernel
+  GPU time summary at the end of each GPU run's log.
+
+`NVTX=1 tools/gpu_port/nvhpc_build.sh` adds NVTX ranges for Nsight Systems.
+The scripts were tested only with gfortran in place of nvfortran, with
+`FC=gfortran-14 ACC_FLAGS=-fopenacc MODFLAG=-J`
+`PROMOTE="-fdefault-real-8 -fdefault-double-8 -ffree-line-length-0"`.
+
 ## Status of the port
 
 `src/` on this branch is the GPU code of PR 40 brought onto

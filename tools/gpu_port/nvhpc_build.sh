@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Build TEMPO's test programs twice with the NVIDIA HPC SDK: once for the CPU
+# and once with OpenACC for the GPU. Run it on a login node, then submit
+# nvhpc_run.job to run the tests on a GPU node.
+#
+# Usage (from anywhere inside the TEMPO clone):
+#   module load nvhpc            # check the name with: module avail nvhpc
+#   tools/gpu_port/nvhpc_build.sh [build_dir]
+#
+#   build_dir  where the two builds go (default: <repo>/build_nvhpc);
+#              rebuilt from scratch on every call
+#
+# Environment (defaults in brackets):
+#   FC        Fortran compiler [nvfortran]
+#   GPU_ARCH  -gpu= target; login nodes have no GPU, so it must be given [cc90 = H100]
+#   OPT       optimization [-O2]
+#   NVTX      1 = add NVTX ranges for Nsight Systems (links -lnvhpcwrapnvtx) [0]
+#   ACC_FLAGS OpenACC flags for the GPU build [-acc=gpu -gpu=$GPU_ARCH -Minfo=accel]
+#   PROMOTE   flags making default REAL 8 bytes, as in all TEMPO builds [-r8]
+#   MODFLAG   flag naming the .mod output directory [-module]
+#   TEMPO_TABLES_DIR  directory holding the 4 runtime tables; if unset they are
+#             downloaded from the NCAR/TEMPO tempo_v3.1.0 release
+#
+# Every E/ES output format in test/tests.F90 is widened to 17 significant
+# digits in the build copies (not in your clone), so the CPU and GPU outputs
+# can be compared exactly with bfb_compare.py.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(git -C "$here" rev-parse --show-toplevel)
+build=$(realpath -m "${1:-$repo/build_nvhpc}")
+FC=${FC:-nvfortran}
+GPU_ARCH=${GPU_ARCH:-cc90}
+OPT=${OPT:--O2}
+NVTX=${NVTX:-0}
+ACC_FLAGS=${ACC_FLAGS:--acc=gpu -gpu=$GPU_ARCH -Minfo=accel}
+PROMOTE=${PROMOTE:--r8}
+MODFLAG=${MODFLAG:--module}
+
+command -v "$FC" > /dev/null || { echo "error: $FC not found; load the NVIDIA HPC SDK module first" >&2; exit 1; }
+"$FC" --version | grep -m1 .
+
+rm -rf "$build"
+mkdir -p "$build"
+build_rel=$(realpath -m --relative-to="$repo" "$build")
+
+# runtime tables
+if [ -n "${TEMPO_TABLES_DIR:-}" ]; then
+  tables=$(realpath "$TEMPO_TABLES_DIR")
+else
+  tables=$build/tables
+  mkdir -p "$tables"
+  for f in qr_acr_qg_data_tempo_v3 qr_acr_qs_data_tempo_v3 freeze_water_data_tempo_v3 ccn_activate.bin; do
+    echo "downloading $f"
+    curl -sSfL -o "$tables/$f" "https://github.com/NCAR/TEMPO/releases/download/tempo_v3.1.0/$f"
+  done
+fi
+echo "$tables" > "$build/TABLES_DIR"
+
+{
+  echo "source: $(git -C "$repo" log -1 --format='%h %s')"
+  if [ -n "$(git -C "$repo" status --porcelain --untracked-files=no)" ]; then echo "  (plus uncommitted changes)"; fi
+  echo "compiler: $("$FC" --version | grep -m1 .)"
+  echo "date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+} > "$build/INFO"
+
+nvtx_def=; nvtx_lib=
+if [ "$NVTX" = 1 ]; then nvtx_def=-DTEMPO_NVTX_RANGES; nvtx_lib=-lnvhpcwrapnvtx; fi
+
+for variant in cpu gpu; do
+  dir=$build/$variant
+  mkdir -p "$dir"
+  # tracked and untracked source files, but not the build directory itself
+  git -C "$repo" ls-files -co --exclude-standard -z -- . ":(exclude)$build_rel" | \
+    (cd "$repo" && xargs -0 cp --parents -t "$dir")
+  sed -E -i 's/([0-9]*)(ES|E)[0-9]+\.[0-9]+(E[0-9]+)?/\1ES26.17E3/g' "$dir/test/tests.F90"
+
+  acc=; if [ "$variant" = gpu ]; then acc=$ACC_FLAGS; fi
+  fflags="$OPT $PROMOTE $nvtx_def $acc"
+
+  echo "building $variant: $FC $fflags"
+  (
+    cd "$dir"
+    make tempo_tests install -f Makefile.gfortran fc="$FC" \
+      fcflags="-c $fflags $MODFLAG ./src" ld="$FC $fflags $nvtx_lib" > build.log 2>&1 \
+      || { tail -40 build.log; echo "error: $variant build failed, see $dir/build.log" >&2; exit 1; }
+    "$FC" $fflags -DTEMPO_HAS_STRIDE -DTEMPO_HAS_HAIL -I src \
+      tools/gpu_port/multicolumn_check.F90 libtempo.a $nvtx_lib -o multicolumn_check >> build.log 2>&1 \
+      || { tail -40 build.log; echo "error: $variant multicolumn_check build failed" >&2; exit 1; }
+  )
+done
+
+nwarn=$(grep -c 'NVFORTRAN-[WS]' "$build/gpu/build.log" || true)
+if [ "$nwarn" -gt 0 ]; then echo "note: $nwarn compiler warnings in $build/gpu/build.log"; fi
+echo "OpenACC kernels generated: $(grep -c 'Generating NVIDIA GPU code' "$build/gpu/build.log" || true)"
+echo
+echo "built in $build. Submit the tests with, for example:"
+echo "  sbatch -A <account> -p u1-h100 -q gpu --gpus=h100:1 --export=ALL,BUILD_DIR=$build $here/nvhpc_run.job"
