@@ -10,18 +10,20 @@ module module_mp_tempo_utils
 
   contains
 
-  subroutine get_constant_cloud_number(land, nc)
+  subroutine get_constant_cloud_number(nz, land, nc)
     !! returns land-specific value of cloud droplet number concentration
     !! when aerosol-aware = false if land = 1, else returns ocean-specific value
+    !! Explicit-shape nc avoids per-call section-descriptor upload from acc routine seq.
     use module_mp_tempo_params, only : nt_c_l, nt_c_o
-    
+
+    integer, intent(in) :: nz
     integer, intent(in), optional :: land
-    real(wp), dimension(:), intent(out) :: nc
+    real(wp), intent(out) :: nc(nz)
 
     nc = nt_c_l
     if (present(land)) then
       if (land /= 1) nc = nt_c_o
-    endif 
+    endif
   end subroutine get_constant_cloud_number
 
 
@@ -390,7 +392,7 @@ module module_mp_tempo_utils
           g = -0.1007_dp - 0.358_dp*f + 0.0261_dp*f*f
           k0 = exp(g)
           z = log(stokes / (k0+1.e-15_dp))
-          h = 0.1465_dp + 1.302_dp*z - 0.607_dp*z*z + 0.293_dp*z*z*z
+          H = 0.1465_dp + 1.302_dp*z - 0.607_dp*z*z + 0.293_dp*z*z*z
           yc0 = 2.0_dp / pi * atan(h)
           ef_rw = (yc0+p)*(yc0+p) / ((1.+p)*(1.+p))
         endif

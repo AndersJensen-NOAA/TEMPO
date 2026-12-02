@@ -1,5 +1,5 @@
 module module_mp_tempo_driver
-  !! tempo driver that converts 3d model input to 1d arrays used by the main code
+  !! tempo driver: 3D tile workspace passed to tempo_main (horizontal loop is inside tempo_main)
   !! also allocates and fills diagnostic arrays
   use module_mp_tempo_cfgs, only : ty_tempo_cfgs, ty_tempo_table_cfgs
   use module_mp_tempo_params, only : wp, sp, dp
@@ -11,7 +11,8 @@ module module_mp_tempo_driver
   implicit none
   private
 
-  public :: tempo_init, tempo_run, ty_tempo_driver_diags, tempo_aerosol_surface_emissions
+  public :: tempo_init, tempo_run, ty_tempo_driver_diags, tempo_run_enter_data, tempo_run_exit_data, &
+    tempo_run_sync_host_diags, tempo_run_sync_host_fields, tempo_aerosol_surface_emissions
   
   type(ty_tempo_table_cfgs) :: tempo_table_cfgs
 
@@ -212,9 +213,275 @@ module module_mp_tempo_driver
     endif
   end subroutine tempo_init
 
-!> \section arg_table_tempo_run Argument Table
-!! \htmlinclude tempo_run.html
-!!
+  subroutine tempo_run_setup_diags(tempo_cfgs, tempo_diags, kts, kte, its, ite, jts, jte)
+    !! Allocate driver diagnostic arrays on the host. Initialization is handled separately.
+    type(ty_tempo_cfgs), intent(in) :: tempo_cfgs
+    type(ty_tempo_driver_diags), intent(inout) :: tempo_diags
+    integer, intent(in) :: kts, kte, its, ite, jts, jte
+
+    if (tempo_cfgs%cloud_number_mixing_ratio_flag) then
+      if (.not. allocated(tempo_diags%cloud_number_mixing_ratio)) then
+        allocate(tempo_diags%cloud_number_mixing_ratio(its:ite, kts:kte, jts:jte))
+      endif
+    endif
+
+    if (tempo_cfgs%rain_med_vol_diam_flag) then
+      if (.not. allocated(tempo_diags%rain_med_vol_diam)) then
+        allocate(tempo_diags%rain_med_vol_diam(its:ite, kts:kte, jts:jte))
+      endif
+    endif
+
+    if (tempo_cfgs%graupel_med_vol_diam_flag) then
+      if (.not. allocated(tempo_diags%graupel_med_vol_diam)) then
+        allocate(tempo_diags%graupel_med_vol_diam(its:ite, kts:kte, jts:jte))
+      endif
+    endif
+
+    if (tempo_cfgs%refl10cm_flag) then
+      if (.not. allocated(tempo_diags%refl10cm)) then
+        allocate(tempo_diags%refl10cm(its:ite, kts:kte, jts:jte))
+      endif
+    endif
+
+    if (tempo_cfgs%re_cloud_flag) then
+      if (.not. allocated(tempo_diags%re_cloud)) then
+        allocate(tempo_diags%re_cloud(its:ite, kts:kte, jts:jte))
+      endif
+    endif
+
+    if (tempo_cfgs%re_ice_flag) then
+      if (.not. allocated(tempo_diags%re_ice)) then
+        allocate(tempo_diags%re_ice(its:ite, kts:kte, jts:jte))
+      endif
+    endif
+
+    if (tempo_cfgs%re_snow_flag) then
+      if (.not. allocated(tempo_diags%re_snow)) then
+        allocate(tempo_diags%re_snow(its:ite, kts:kte, jts:jte))
+      endif
+    endif
+
+    if (tempo_cfgs%max_hail_diameter_flag) then
+      if (.not. allocated(tempo_diags%max_hail_diameter_sfc)) then
+        allocate(tempo_diags%max_hail_diameter_sfc(its:ite, jts:jte))
+        allocate(tempo_diags%max_hail_diameter_column(its:ite, jts:jte))
+      endif
+    endif
+
+    if (.not. allocated(tempo_diags%rain_precip)) then
+      allocate(tempo_diags%rain_precip(its:ite, jts:jte))
+      allocate(tempo_diags%cloud_precip(its:ite, jts:jte))
+      allocate(tempo_diags%ice_liquid_equiv_precip(its:ite, jts:jte))
+      allocate(tempo_diags%snow_liquid_equiv_precip(its:ite, jts:jte))
+      allocate(tempo_diags%graupel_liquid_equiv_precip(its:ite, jts:jte))
+      allocate(tempo_diags%frozen_fraction(its:ite, jts:jte))
+      allocate(tempo_diags%frz_rain_precip(its:ite, jts:jte))
+    endif
+  end subroutine tempo_run_setup_diags
+
+
+  subroutine tempo_run_reset_diags_device(tempo_diags, kts, kte, its, ite, jts, jte)
+    !! Initialize/reset driver diagnostic arrays where they are mapped.
+    type(ty_tempo_driver_diags), intent(inout) :: tempo_diags
+    integer, intent(in) :: kts, kte, its, ite, jts, jte
+    integer :: i, j, k
+
+    if (allocated(tempo_diags%rain_precip)) then
+      do j = jts, jte
+        do i = its, ite
+          tempo_diags%rain_precip(i,j) = 0._wp
+          tempo_diags%cloud_precip(i,j) = 0._wp
+          tempo_diags%ice_liquid_equiv_precip(i,j) = 0._wp
+          tempo_diags%snow_liquid_equiv_precip(i,j) = 0._wp
+          tempo_diags%graupel_liquid_equiv_precip(i,j) = 0._wp
+          tempo_diags%frozen_fraction(i,j) = 0._wp
+          tempo_diags%frz_rain_precip(i,j) = 0._wp
+        enddo
+      enddo
+    endif
+
+    if (allocated(tempo_diags%max_hail_diameter_sfc)) then
+      do j = jts, jte
+        do i = its, ite
+          tempo_diags%max_hail_diameter_sfc(i,j) = 0._wp
+          tempo_diags%max_hail_diameter_column(i,j) = 0._wp
+        enddo
+      enddo
+    endif
+
+    if (allocated(tempo_diags%cloud_number_mixing_ratio)) then
+      do j = jts, jte
+        do i = its, ite
+          do k = kts, kte
+            tempo_diags%cloud_number_mixing_ratio(i,k,j) = 0._wp
+          enddo
+        enddo
+      enddo
+    endif
+
+    if (allocated(tempo_diags%rain_med_vol_diam)) then
+      do j = jts, jte
+        do i = its, ite
+          do k = kts, kte
+            tempo_diags%rain_med_vol_diam(i,k,j) = 0._wp
+          enddo
+        enddo
+      enddo
+    endif
+
+    if (allocated(tempo_diags%graupel_med_vol_diam)) then
+      do j = jts, jte
+        do i = its, ite
+          do k = kts, kte
+            tempo_diags%graupel_med_vol_diam(i,k,j) = 0._wp
+          enddo
+        enddo
+      enddo
+    endif
+
+    if (allocated(tempo_diags%refl10cm)) then
+      do j = jts, jte
+        do i = its, ite
+          do k = kts, kte
+            tempo_diags%refl10cm(i,k,j) = -35._wp
+          enddo
+        enddo
+      enddo
+    endif
+
+    if (allocated(tempo_diags%re_cloud) .and. allocated(tempo_diags%re_ice) .and. allocated(tempo_diags%re_snow)) then
+      do j = jts, jte
+        do i = its, ite
+          do k = kts, kte
+            tempo_diags%re_cloud(i,k,j) = 0._wp
+            tempo_diags%re_ice(i,k,j) = 0._wp
+            tempo_diags%re_snow(i,k,j) = 0._wp
+          enddo
+        enddo
+      enddo
+    endif
+  end subroutine tempo_run_reset_diags_device
+
+
+  subroutine tempo_run_setup_main_diags(tempo_cfgs, tempo_main_diags, kts, kte, its, ite, jts, jte)
+    type(ty_tempo_cfgs), intent(in) :: tempo_cfgs
+    type(ty_tempo_main_diags), intent(inout) :: tempo_main_diags
+    integer, intent(in) :: kts, kte, its, ite, jts, jte
+
+    if (.not. allocated(tempo_main_diags%rain_precip)) then
+      allocate(tempo_main_diags%rain_precip(its:ite, jts:jte), source=0._wp)
+      allocate(tempo_main_diags%cloud_precip(its:ite, jts:jte), source=0._wp)
+      allocate(tempo_main_diags%ice_liquid_equiv_precip(its:ite, jts:jte), source=0._wp)
+      allocate(tempo_main_diags%snow_liquid_equiv_precip(its:ite, jts:jte), source=0._wp)
+      allocate(tempo_main_diags%graupel_liquid_equiv_precip(its:ite, jts:jte), source=0._wp)
+      allocate(tempo_main_diags%hail_liquid_equiv_precip(its:ite, jts:jte), source=0._wp)
+      allocate(tempo_main_diags%frozen_fraction(its:ite, jts:jte), source=0._wp)
+      allocate(tempo_main_diags%frz_rain_precip(its:ite, jts:jte), source=0._wp)
+    endif
+    if (tempo_cfgs%cloud_number_mixing_ratio_flag .and. .not. allocated(tempo_main_diags%cloud_number_mixing_ratio)) then
+      allocate(tempo_main_diags%cloud_number_mixing_ratio(kts:kte, its:ite, jts:jte), source=0._wp)
+    endif
+    if (tempo_cfgs%rain_med_vol_diam_flag .and. .not. allocated(tempo_main_diags%rain_med_vol_diam)) then
+      allocate(tempo_main_diags%rain_med_vol_diam(kts:kte, its:ite, jts:jte), source=0._wp)
+    endif
+    if (tempo_cfgs%graupel_med_vol_diam_flag .and. .not. allocated(tempo_main_diags%graupel_med_vol_diam)) then
+      allocate(tempo_main_diags%graupel_med_vol_diam(kts:kte, its:ite, jts:jte), source=0._wp)
+    endif
+    if (tempo_cfgs%max_hail_diameter_flag .and. .not. allocated(tempo_main_diags%max_hail_diameter)) then
+      allocate(tempo_main_diags%max_hail_diameter(kts:kte, its:ite, jts:jte), source=0._wp)
+    endif
+    if (tempo_cfgs%refl10cm_flag .and. .not. allocated(tempo_main_diags%refl10cm)) then
+      allocate(tempo_main_diags%refl10cm(kts:kte, its:ite, jts:jte), source=-35._wp)
+    endif
+    if ((tempo_cfgs%re_cloud_flag .and. tempo_cfgs%re_ice_flag .and. tempo_cfgs%re_snow_flag) &
+        .and. .not. allocated(tempo_main_diags%re_cloud)) then
+      allocate(tempo_main_diags%re_cloud(kts:kte, its:ite, jts:jte), source=0._wp)
+      allocate(tempo_main_diags%re_ice(kts:kte, its:ite, jts:jte), source=0._wp)
+      allocate(tempo_main_diags%re_snow(kts:kte, its:ite, jts:jte), source=0._wp)
+    endif
+  end subroutine tempo_run_setup_main_diags
+
+  subroutine tempo_run_reset_block_diags(block_diags, kts, kte, bi, bj)
+    !! reset the (1:bi,1:bj) region of the per-block diagnostics to their initial values, matching
+    !! the source= initialization the full-tile tempo_main_diags receives from a fresh allocation
+    !! each timestep. Required because block_diags is reused across the hybrid block loop.
+    type(ty_tempo_main_diags), intent(inout) :: block_diags
+    integer, intent(in) :: kts, kte, bi, bj
+    integer :: i, j, k
+
+    if (allocated(block_diags%rain_precip)) then
+      do j = 1, bj
+        do i = 1, bi
+          block_diags%rain_precip(i,j) = 0._wp
+          block_diags%cloud_precip(i,j) = 0._wp
+          block_diags%ice_liquid_equiv_precip(i,j) = 0._wp
+          block_diags%snow_liquid_equiv_precip(i,j) = 0._wp
+          block_diags%graupel_liquid_equiv_precip(i,j) = 0._wp
+          block_diags%hail_liquid_equiv_precip(i,j) = 0._wp
+          block_diags%frozen_fraction(i,j) = 0._wp
+          block_diags%frz_rain_precip(i,j) = 0._wp
+        enddo
+      enddo
+    endif
+    if (allocated(block_diags%cloud_number_mixing_ratio)) then
+      do j = 1, bj
+        do i = 1, bi
+          do k = kts, kte
+            block_diags%cloud_number_mixing_ratio(k,i,j) = 0._wp
+          enddo
+        enddo
+      enddo
+    endif
+    if (allocated(block_diags%rain_med_vol_diam)) then
+      do j = 1, bj
+        do i = 1, bi
+          do k = kts, kte
+            block_diags%rain_med_vol_diam(k,i,j) = 0._wp
+          enddo
+        enddo
+      enddo
+    endif
+    if (allocated(block_diags%graupel_med_vol_diam)) then
+      do j = 1, bj
+        do i = 1, bi
+          do k = kts, kte
+            block_diags%graupel_med_vol_diam(k,i,j) = 0._wp
+          enddo
+        enddo
+      enddo
+    endif
+    if (allocated(block_diags%max_hail_diameter)) then
+      do j = 1, bj
+        do i = 1, bi
+          do k = kts, kte
+            block_diags%max_hail_diameter(k,i,j) = 0._wp
+          enddo
+        enddo
+      enddo
+    endif
+    if (allocated(block_diags%refl10cm)) then
+      do j = 1, bj
+        do i = 1, bi
+          do k = kts, kte
+            block_diags%refl10cm(k,i,j) = -35._wp
+          enddo
+        enddo
+      enddo
+    endif
+    if (allocated(block_diags%re_cloud)) then
+      do j = 1, bj
+        do i = 1, bi
+          do k = kts, kte
+            block_diags%re_cloud(k,i,j) = 0._wp
+            block_diags%re_ice(k,i,j) = 0._wp
+            block_diags%re_snow(k,i,j) = 0._wp
+          enddo
+        enddo
+      enddo
+    endif
+  end subroutine tempo_run_reset_block_diags
+
+
   subroutine tempo_run(tempo_cfgs, dt, itimestep, &
     t, th, pii, p, w, dz, &
     qv, qc, qr, qi, qs, qg, ni, nr, &
@@ -226,7 +493,7 @@ module module_mp_tempo_driver
     land_input, &
     ids, ide, jds, jde, kds, kde, &
     ims, ime, jms, jme, kms, kme, &
-    its, ite, jts, jte, kts, kte, tempo_diags)
+    its, ite, jts, jte, kts, kte, tempo_diags, arguments_on_device, stride)
 
     type(ty_tempo_cfgs), intent(in) :: tempo_cfgs
     real(wp), intent(in) :: dt !! timestep \([s]]\)
@@ -234,6 +501,7 @@ module module_mp_tempo_driver
     integer, intent(in) :: ids, ide, jds, jde, kds, kde !! domain locations
     integer, intent(in) :: ims, ime, jms, jme, kms, kme !! memory locations
     integer, intent(in) :: its, ite, jts, jte, kts, kte !! tile locations
+    integer, dimension(ims:ime, jms:jme), intent(in), optional :: land_input !! land input value to differentiate land from ocean
 
     real(wp), dimension(ims:ime, kms:kme, jms:jme), intent(inout), optional :: t !! temperature \([K]\)
     real(wp), dimension(ims:ime, kms:kme, jms:jme), intent(inout), optional :: th !! theta \([K]\)
@@ -257,8 +525,7 @@ module module_mp_tempo_driver
     real(wp), dimension(ims:ime, kms:kme, jms:jme), intent(inout), optional :: nifa !! 3D ice-friendly aerosol number mixing ratio \([kg^{-1}]\) (aerosol-aware)
     real(wp), dimension(ims:ime, kms:kme, jms:jme), intent(inout), optional :: qb !! 3D graupel volume mixing ratio \([m^{-3}\; kg^{-1}]\) (hail-aware)
     real(wp), dimension(ims:ime, kms:kme, jms:jme), intent(inout), optional :: ng !! 3D graupel number mixing ratio \([kg^{-1}]\) (hail-aware)
-    integer, dimension(ims:ime, jms:jme), intent(in), optional :: land_input !! land input value to differentiate land from ocean
-  
+
     ! additional optional arguments
     real(wp), dimension(ims:ime, kms:kme, jms:jme), intent(inout), optional :: qcfrac
     real(wp), dimension(ims:ime, kms:kme, jms:jme), intent(inout), optional :: qifrac
@@ -270,282 +537,726 @@ module module_mp_tempo_driver
     real(wp), dimension(ims:ime, kms:kme, jms:jme), intent(in), optional :: qiten_bl
     real(wp), dimension(ims:ime, kms:kme, jms:jme), intent(in), optional :: thten_lwrad
     real(wp), dimension(ims:ime, kms:kme, jms:jme), intent(in), optional :: thten_swrad
-    integer, allocatable :: land1d
-  
-    real(wp), dimension(kts:kte) :: t1d !! 1D temperature \([K]\)
-    real(wp), dimension(kts:kte) :: p1d !! 1D pressure \([Pa]\)
-    real(wp), dimension(kts:kte) :: qv1d !! 1D water vapor mixing ratio \([kg\; kg^{-1}]\)
-    real(wp), dimension(kts:kte) :: qc1d !! 1D cloud water mass mixing ratio \([kg\; kg^{-1}]\)
-    real(wp), dimension(kts:kte) :: qr1d !! 1D rain water mass mixing ratio \([kg\; kg^{-1}]\)
-    real(wp), dimension(kts:kte) :: qi1d !! 1D cloud ice mass mixing ratio \([kg\; kg^{-1}]\)
-    real(wp), dimension(kts:kte) :: qs1d !! 1D snow mass mixing ratio \([kg\; kg^{-1}]\)
-    real(wp), dimension(kts:kte) :: qg1d !! 1D graupel mass mixing ratio \([kg\; kg^{-1}]\)
-    real(wp), dimension(kts:kte) :: ni1d !! 1D cloud ice number mixing ratio \([kg^{-1}]\)
-    real(wp), dimension(kts:kte) :: nr1d !! 1D rain water number mixing ratio \([kg^{-1}]\)
-    real(wp), dimension(kts:kte) :: w1d !! 1D vertical velocity \(m\; s^{-1}]\)
-    real(wp), dimension(kts:kte) :: dz1d !! 1D vertical grid spacing \([m]\)
 
-    real(wp), dimension(:), allocatable :: nc1d !! 1D cloud water number mixing ratio \([kg^{-1}]\) (aerosol-aware)
-    real(wp), dimension(:), allocatable :: nwfa1d !! 1D water-friendly aerosol number mixing ratio \([kg^{-1}]\) (aerosol-aware)
-    real(wp), dimension(:), allocatable :: nifa1d !! 1D ice-friendly aerosol number mixing ratio \([kg^{-1}]\) (aerosol-aware)
-    real(wp), dimension(:), allocatable :: qb1d !! 1D graupel volume mixing ratio \([m^{-3}\; kg^{-1}]\) (hail-aware)
-    real(wp), dimension(:), allocatable :: ng1d !! 1D graupel number mixing ratio \([kg^{-1}]\) (hail-aware)
+    !! 1-based block workspace, sized block_stride x block_stride. Host fields are packed
+    !! directly into these per sub-tile (the pack plays the role of the gather), so no separate
+    !! full-tile workspace is needed.
+    real(wp), dimension(:,:,:), allocatable :: t3d  !! block workspace temperature \([K]\)
+    real(wp), dimension(:,:,:), allocatable :: p3d  !! block workspace pressure \([Pa]\)
+    real(wp), dimension(:,:,:), allocatable :: qv3d !! block workspace water vapor mixing ratio \([kg\; kg^{-1}]\)
+    real(wp), dimension(:,:,:), allocatable :: qc3d !! block workspace cloud water mass mixing ratio \([kg\; kg^{-1}]\)
+    real(wp), dimension(:,:,:), allocatable :: qr3d !! block workspace rain water mass mixing ratio \([kg\; kg^{-1}]\)
+    real(wp), dimension(:,:,:), allocatable :: qi3d !! block workspace cloud ice mass mixing ratio \([kg\; kg^{-1}]\)
+    real(wp), dimension(:,:,:), allocatable :: qs3d !! block workspace snow mass mixing ratio \([kg\; kg^{-1}]\)
+    real(wp), dimension(:,:,:), allocatable :: qg3d !! block workspace graupel mass mixing ratio \([kg\; kg^{-1}]\)
+    real(wp), dimension(:,:,:), allocatable :: ni3d !! block workspace cloud ice number mixing ratio \([kg^{-1}]\)
+    real(wp), dimension(:,:,:), allocatable :: nr3d !! block workspace rain water number mixing ratio \([kg^{-1}]\)
+    real(wp), dimension(:,:,:), allocatable :: w3d  !! block workspace vertical velocity \(m\; s^{-1}]\)
+    real(wp), dimension(:,:,:), allocatable :: dz3d !! block workspace vertical grid spacing \([m]\)
 
-    ! additional optional 1d arrays
-    real(wp), dimension(:), allocatable :: qcfrac1d
-    real(wp), dimension(:), allocatable :: qifrac1d
-    real(wp), dimension(:), allocatable :: qc_bl1d
-    real(wp), dimension(:), allocatable :: qcfrac_bl1d
-    real(wp), dimension(:), allocatable :: thten_bl1d
-    real(wp), dimension(:), allocatable :: qvten_bl1d
-    real(wp), dimension(:), allocatable :: qcten_bl1d
-    real(wp), dimension(:), allocatable :: qiten_bl1d
-    real(wp), dimension(:), allocatable :: thten_lwrad1d
-    real(wp), dimension(:), allocatable :: thten_swrad1d
+    real(wp), dimension(:,:,:), allocatable, target :: nc3d !! 3D workspace cloud water number (aerosol-aware)
+    real(wp), dimension(:,:,:), allocatable, target :: nwfa3d !! 3D workspace water-friendly aerosol number (aerosol-aware)
+    real(wp), dimension(:,:,:), allocatable, target :: nifa3d !! 3D workspace ice-friendly aerosol number (aerosol-aware)
+    real(wp), dimension(:,:,:), allocatable, target :: qb3d !! 3D workspace graupel volume (hail-aware)
+    real(wp), dimension(:,:,:), allocatable, target :: ng3d !! 3D workspace graupel number (hail-aware)
 
-    integer :: i, j, k
-    logical :: use_temperature, is_first_step
+    real(wp), dimension(:,:,:), allocatable, target :: qcfrac3d
+    real(wp), dimension(:,:,:), allocatable, target :: qifrac3d
+    real(wp), dimension(:,:,:), allocatable, target :: qc_bl3d
+    real(wp), dimension(:,:,:), allocatable, target :: qcfrac_bl3d
+    real(wp), dimension(:,:,:), allocatable, target :: thten_bl3d
+    real(wp), dimension(:,:,:), allocatable, target :: qvten_bl3d
+    real(wp), dimension(:,:,:), allocatable, target :: qcten_bl3d
+    real(wp), dimension(:,:,:), allocatable, target :: qiten_bl3d
+    real(wp), dimension(:,:,:), allocatable, target :: thten_lwrad3d
+    real(wp), dimension(:,:,:), allocatable, target :: thten_swrad3d
+    integer, dimension(:,:), allocatable :: land2d !! block workspace land type
+
+    integer :: i, j, k, kk
+    integer :: i_out, j_out, i0, i1, j0, j1, ii, jj, bi, bj, bs !! hybrid stride-block bounds (packed bs x bs sub-tile)
+    real(wp) :: hail_col_max
+    logical :: use_temperature, is_first_step, diagnostic_aerosols
 
     type(ty_tempo_main_diags) :: tempo_main_diags
     type(ty_tempo_driver_diags), intent(inout) :: tempo_diags
+    logical, intent(in), optional :: arguments_on_device
+    integer, intent(in), optional :: stride !! hybrid horizontal block size (1=per-column, ncells=full plane); <=0/absent => full tile
 
-    ! allocate 1d arrays if 3d arrays are present
-    if (present(nwfa)) allocate(nwfa1d(kts:kte), source=0._wp)
-    if (present(nifa)) allocate(nifa1d(kts:kte), source=0._wp)
-    if (present(nc)) allocate(nc1d(kts:kte), source=0._wp)
-    if (present(ng)) allocate(ng1d(kts:kte), source=0._wp)
-    if (present(qb)) allocate(qb1d(kts:kte), source=0._wp)
+    logical :: xfer_arguments
+    integer :: block_stride !! effective horizontal block size used to tile the tempo_main calls
+    integer :: ncols_i, ncols_j
 
-    ! additional optional 1d arrays
-    if (present(qcfrac)) allocate(qcfrac1d(kts:kte), source=0._wp)
-    if (present(qifrac)) allocate(qifrac1d(kts:kte), source=0._wp)
-    if (present(qc_bl)) allocate(qc_bl1d(kts:kte), source=0._wp)
-    if (present(qcfrac_bl)) allocate(qcfrac_bl1d(kts:kte), source=0._wp)
-    if (present(thten_bl)) allocate(thten_bl1d(kts:kte), source=0._wp)
-    if (present(qvten_bl)) allocate(qvten_bl1d(kts:kte), source=0._wp)
-    if (present(qcten_bl)) allocate(qcten_bl1d(kts:kte), source=0._wp)  
-    if (present(qiten_bl)) allocate(qiten_bl1d(kts:kte), source=0._wp)
-    if (present(thten_lwrad)) allocate(thten_lwrad1d(kts:kte), source=0._wp)
-    if (present(thten_swrad)) allocate(thten_swrad1d(kts:kte), source=0._wp) 
-    if (present(land_input)) allocate(land1d)
 
-    ! allocate diagnostics
-    ! 3d diagnostics have configuration flags
-    if (tempo_cfgs%cloud_number_mixing_ratio_flag) then
-      if (.not. allocated(tempo_diags%cloud_number_mixing_ratio)) then
-        allocate(tempo_diags%cloud_number_mixing_ratio(its:ite, kts:kte, jts:jte), source=0._wp)
-      else
-        tempo_diags%cloud_number_mixing_ratio = 0._wp
-      endif
+    ! Resolve the hybrid horizontal block size (stride).
+    ! stride=1 => per-column (column/CPU form); stride>=tile extent => full plane (plane/GPU form).
+    ! Absent or <=0 defaults to the full tile (preserving the plane behavior).
+    ncols_i = ite - its + 1
+    ncols_j = jte - jts + 1
+    block_stride = max(ncols_i, ncols_j)
+    if (present(stride)) then
+      if (stride > 0) block_stride = min(stride, max(ncols_i, ncols_j))
     endif
+#ifdef TEMPO_STRIDE1
+    ! Compile-time per-column build: tempo_main (and its block-context helpers) are
+    ! specialized to a hardcoded horizontal extent of 1, so force the per-column block
+    ! regardless of the requested stride. Every invocation runs the per-column form.
+    block_stride = 1
+#endif
+    bs = block_stride
 
-    if (tempo_cfgs%rain_med_vol_diam_flag) then
-      if (.not. allocated(tempo_diags%rain_med_vol_diam)) then
-        allocate(tempo_diags%rain_med_vol_diam(its:ite, kts:kte, jts:jte), source=0._wp)
-      else
-        tempo_diags%rain_med_vol_diam = 0._wp
-      endif
-    endif
+    ! allocate the 1-based block workspace (block_stride x block_stride); optional model
+    ! fields only when present so an unallocated allocatable is cleanly "not present".
+    allocate(t3d(kts:kte,bs,bs), p3d(kts:kte,bs,bs), qv3d(kts:kte,bs,bs), qc3d(kts:kte,bs,bs), &
+      qr3d(kts:kte,bs,bs), qi3d(kts:kte,bs,bs), qs3d(kts:kte,bs,bs), qg3d(kts:kte,bs,bs), &
+      ni3d(kts:kte,bs,bs), nr3d(kts:kte,bs,bs), w3d(kts:kte,bs,bs), dz3d(kts:kte,bs,bs))
+    if (present(nwfa)) allocate(nwfa3d(kts:kte,bs,bs), source=0._wp)
+    if (present(nifa)) allocate(nifa3d(kts:kte,bs,bs), source=0._wp)
+    if (present(nc)) allocate(nc3d(kts:kte,bs,bs), source=0._wp)
+    if (present(ng)) allocate(ng3d(kts:kte,bs,bs), source=0._wp)
+    if (present(qb)) allocate(qb3d(kts:kte,bs,bs), source=0._wp)
 
-    if (tempo_cfgs%graupel_med_vol_diam_flag) then
-      if (.not. allocated(tempo_diags%graupel_med_vol_diam)) then
-        allocate(tempo_diags%graupel_med_vol_diam(its:ite, kts:kte, jts:jte), source=0._wp)
-      else
-        tempo_diags%graupel_med_vol_diam = 0._wp
-      endif
-    endif
+    if (present(qcfrac)) allocate(qcfrac3d(kts:kte,bs,bs), source=0._wp)
+    if (present(qifrac)) allocate(qifrac3d(kts:kte,bs,bs), source=0._wp)
+    if (present(qc_bl)) allocate(qc_bl3d(kts:kte,bs,bs), source=0._wp)
+    if (present(qcfrac_bl)) allocate(qcfrac_bl3d(kts:kte,bs,bs), source=0._wp)
+    if (present(thten_bl)) allocate(thten_bl3d(kts:kte,bs,bs), source=0._wp)
+    if (present(qvten_bl)) allocate(qvten_bl3d(kts:kte,bs,bs), source=0._wp)
+    if (present(qcten_bl)) allocate(qcten_bl3d(kts:kte,bs,bs), source=0._wp)
+    if (present(qiten_bl)) allocate(qiten_bl3d(kts:kte,bs,bs), source=0._wp)
+    if (present(thten_lwrad)) allocate(thten_lwrad3d(kts:kte,bs,bs), source=0._wp)
+    if (present(thten_swrad)) allocate(thten_swrad3d(kts:kte,bs,bs), source=0._wp)
+    if (present(land_input)) allocate(land2d(bs,bs), source=0)
 
-    if (tempo_cfgs%refl10cm_flag) then
-      if (.not. allocated(tempo_diags%refl10cm)) then
-        allocate(tempo_diags%refl10cm(its:ite, kts:kte, jts:jte), source=-35._wp)
-      else
-        tempo_diags%refl10cm = -35._wp
-      endif
-    endif
+    is_first_step = (itimestep == 1)
+    diagnostic_aerosols = tempo_cfgs%diagnostic_aerosols_flag
 
-    if (tempo_cfgs%re_cloud_flag) then
-      if (.not. allocated(tempo_diags%re_cloud)) then
-        allocate(tempo_diags%re_cloud(its:ite, kts:kte, jts:jte), source=0._wp)
-      else
-        tempo_diags%re_cloud = 0._wp
-      endif
-    endif
-
-    if (tempo_cfgs%re_ice_flag) then
-      if (.not. allocated(tempo_diags%re_ice)) then
-        allocate(tempo_diags%re_ice(its:ite, kts:kte, jts:jte), source=0._wp)
-      else
-        tempo_diags%re_ice = 0._wp
-      endif
-    endif
-
-    if (tempo_cfgs%re_snow_flag) then
-      if (.not. allocated(tempo_diags%re_snow)) then
-        allocate(tempo_diags%re_snow(its:ite, kts:kte, jts:jte), source=0._wp)
-      else
-        tempo_diags%re_snow = 0._wp
-      endif
-    endif
-
-    ! 2d diagnostics
-    if (tempo_cfgs%max_hail_diameter_flag) then
-      if (.not. allocated(tempo_diags%max_hail_diameter_sfc)) then
-        allocate(tempo_diags%max_hail_diameter_sfc(its:ite, jts:jte), source=0._wp)
-        allocate(tempo_diags%max_hail_diameter_column(its:ite, jts:jte), source=0._wp)
-      else
-        tempo_diags%max_hail_diameter_sfc = 0._wp
-        tempo_diags%max_hail_diameter_column = 0._wp
-      endif
-    endif
-
-    ! precipitation
-    if (.not. allocated(tempo_diags%rain_precip)) then
-      allocate(tempo_diags%rain_precip(its:ite, jts:jte), source=0._wp)
-      allocate(tempo_diags%cloud_precip(its:ite, jts:jte), source=0._wp)
-      allocate(tempo_diags%ice_liquid_equiv_precip(its:ite, jts:jte), source=0._wp)
-      allocate(tempo_diags%snow_liquid_equiv_precip(its:ite, jts:jte), source=0._wp)
-      allocate(tempo_diags%graupel_liquid_equiv_precip(its:ite, jts:jte), source=0._wp)
-      allocate(tempo_diags%frozen_fraction(its:ite, jts:jte), source=0._wp)
-      allocate(tempo_diags%frz_rain_precip(its:ite, jts:jte), source=0._wp)
-    else
-      tempo_diags%rain_precip = 0._wp
-      tempo_diags%cloud_precip = 0._wp
-      tempo_diags%ice_liquid_equiv_precip = 0._wp
-      tempo_diags%snow_liquid_equiv_precip = 0._wp
-      tempo_diags%graupel_liquid_equiv_precip = 0._wp
-      tempo_diags%frozen_fraction = 0._wp
-      tempo_diags%frz_rain_precip = 0._wp
-    endif
+    ! per-block diagnostics (block-sized; scattered straight into tempo_diags below)
+    call tempo_run_setup_main_diags(tempo_cfgs, tempo_main_diags, kts, kte, 1, bs, 1, bs)
 
     ! temperature or theta and exner
     if (present(t)) then
       use_temperature = .true.
     elseif (present(th) .and. present(pii)) then
       use_temperature = .false.
-    ! else
-    !   error stop "tempo_run() --- requires either temperature or theta and Exner function"
-    endif 
+    else
+      error stop "tempo_run() --- requires either temperature or theta and Exner function"
+    endif
 
-    is_first_step = (itimestep == 1)
+    xfer_arguments = .true.
+    if (present(arguments_on_device)) xfer_arguments = .not. arguments_on_device
 
-    ! tempo driver code
-    do j = jts, jte
-      do i = its, ite
-        do k = kts, kte
-          if (use_temperature) then
-            t1d(k) = t(i,k,j)
-          else  
-            t1d(k) = th(i,k,j) * pii(i,k,j)
-          endif 
-          p1d(k) = p(i,k,j)
-          w1d(k) = w(i,k,j)
-          dz1d(k) = dz(i,k,j)
-          qv1d(k) = qv(i,k,j)
-          qc1d(k) = qc(i,k,j)
-          qi1d(k) = qi(i,k,j)
-          qr1d(k) = qr(i,k,j)
-          qs1d(k) = qs(i,k,j)
-          qg1d(k) = qg(i,k,j)
-          ni1d(k) = ni(i,k,j)
-          nr1d(k) = nr(i,k,j)
+    !! ============================================================
+    !! Explicit OpenACC data movement (replaces -gpu=mem:managed)
+    !!
+    !! Required host inputs/outputs + 3D workspace. Optional dummy arguments cannot be passed
+    !! unconditionally to a data clause when absent, so they are handled in dedicated
+    !! present(...)-guarded enter/exit data blocks below. Matching exits run before the routine
+    !! returns to copy results out and release device images.
+    !! ============================================================
+    if (xfer_arguments) then
+      call tempo_run_enter_data(tempo_cfgs, tempo_diags, use_temperature, &
+        t=t, th=th, pii=pii, p=p, w=w, dz=dz, qv=qv, qc=qc, qr=qr, qi=qi, qs=qs, qg=qg, ni=ni, nr=nr, &
+        nc=nc, nwfa=nwfa, nifa=nifa, ng=ng, qb=qb, qcfrac=qcfrac, qifrac=qifrac, qc_bl=qc_bl, &
+        qcfrac_bl=qcfrac_bl, thten_bl=thten_bl, qvten_bl=qvten_bl, qcten_bl=qcten_bl, qiten_bl=qiten_bl, &
+        thten_lwrad=thten_lwrad, thten_swrad=thten_swrad, kts=kts, kte=kte, its=its, ite=ite, jts=jts, jte=jte)
+    endif
 
-          ! nwfa, nifa, and nc are optional aerosol-aware variables
-          if (present(nwfa)) nwfa1d(k) = nwfa(i,k,j)
-          if (present(nifa)) nifa1d(k) = nifa(i,k,j)
-          if (present(nc)) nc1d(k) = nc(i,k,j)
+    if (present(nc)) then
+      if (xfer_arguments) then
+      else
+      endif
+    endif
+    if (present(nwfa)) then
+      if (xfer_arguments) then
+      else
+      endif
+    endif
+    if (present(nifa)) then
+      if (xfer_arguments) then
+      else
+      endif
+    endif
+    if (present(ng)) then
+      if (xfer_arguments) then
+      else
+      endif
+    endif
+    if (present(qb)) then
+      if (xfer_arguments) then
+      else
+      endif
+    endif
+    if (present(qcfrac)) then
+      if (xfer_arguments) then
+      else
+      endif
+    endif
+    if (present(qifrac)) then
+      if (xfer_arguments) then
+      else
+      endif
+    endif
+    if (present(qc_bl)) then
+      if (xfer_arguments) then
+      else
+      endif
+    endif
+    if (present(qcfrac_bl)) then
+      if (xfer_arguments) then
+      else
+      endif
+    endif
+    if (present(thten_bl)) then
+      if (xfer_arguments) then
+      else
+      endif
+    endif
+    if (present(qvten_bl)) then
+      if (xfer_arguments) then
+      else
+      endif
+    endif
+    if (present(qcten_bl)) then
+      if (xfer_arguments) then
+      else
+      endif
+    endif
+    if (present(qiten_bl)) then
+      if (xfer_arguments) then
+      else
+      endif
+    endif
+    if (present(thten_lwrad)) then
+      if (xfer_arguments) then
+      else
+      endif
+    endif
+    if (present(thten_swrad)) then
+      if (xfer_arguments) then
+      else
+      endif
+    endif
 
-          ! ng and qb are optional hail-aware variables
-          if ((present(ng)) .and. (present(qb))) then
-            ng1d(k) = ng(i,k,j)
-            qb1d(k) = qb(i,k,j)
-          endif 
+    if (present(land_input)) then
+      if (xfer_arguments) then
+      else
+      endif
+    endif
 
-          ! machine learning for pbl clouds
-          if (present(qc_bl) .and. present(qcfrac_bl)) then
-            qc_bl1d(k) = qc_bl(i,k,j)
-            qcfrac_bl1d(k) = qcfrac_bl(i,k,j)
-          endif 
-        enddo
+    if (allocated(tempo_main_diags%cloud_number_mixing_ratio)) then
+    endif
+    if (allocated(tempo_main_diags%rain_med_vol_diam)) then
+    endif
+    if (allocated(tempo_main_diags%graupel_med_vol_diam)) then
+    endif
+    if (allocated(tempo_main_diags%max_hail_diameter)) then
+    endif
+    if (allocated(tempo_main_diags%refl10cm)) then
+    endif
+    if (allocated(tempo_main_diags%re_cloud)) then
+    endif
 
-        ! land input
-        if (present(land_input)) land1d = land_input(i,j)
 
-        ! main call to the 1d tempo microphysics
-        call tempo_main(tempo_cfgs=tempo_cfgs, is_first_step=is_first_step, &
-          qv1d=qv1d, qc1d=qc1d, qi1d=qi1d, qr1d=qr1d, qs1d=qs1d, qg1d=qg1d, qb1d=qb1d, &
-          ni1d=ni1d, nr1d=nr1d, nc1d=nc1d, ng1d=ng1d, nwfa1d=nwfa1d, nifa1d=nifa1d, t1d=t1d, p1d=p1d, &
-          w1d=w1d, dz1d=dz1d, land1d=land1d, &
-          qcfrac1d=qcfrac1d, qifrac1d=qifrac1d, qc_bl1d=qc_bl1d, qcfrac_bl1d=qcfrac_bl1d, &
-          thten_bl1d=thten_bl1d, qvten_bl1d=qvten_bl1d, qcten_bl1d=qcten_bl1d, qiten_bl1d=qiten_bl1d, &
-          thten_lwrad1d=thten_lwrad1d, thten_swrad1d=thten_swrad1d, &
-          kts=kts, kte=kte, dt=dt, ii=i, jj=j, tempo_main_diags=tempo_main_diags)
-          
-        ! precipitation
-        tempo_diags%rain_precip(i,j) = tempo_main_diags%rain_precip
-        tempo_diags%cloud_precip(i,j) = tempo_main_diags%cloud_precip
-        tempo_diags%ice_liquid_equiv_precip(i,j) = tempo_main_diags%ice_liquid_equiv_precip
-        tempo_diags%snow_liquid_equiv_precip(i,j) = tempo_main_diags%snow_liquid_equiv_precip
-        tempo_diags%graupel_liquid_equiv_precip(i,j) = tempo_main_diags%graupel_liquid_equiv_precip
-        tempo_diags%frozen_fraction(i,j) = tempo_main_diags%frozen_fraction
-        tempo_diags%frz_rain_precip(i,j) = tempo_main_diags%frz_rain_precip
+    if (present(arguments_on_device)) then
+      if (arguments_on_device) then
+        call tempo_run_setup_diags(tempo_cfgs, tempo_diags, kts, kte, its, ite, jts, jte)
+        ! Device diagnostics are overwritten below by the per-block scatter kernels, so avoid
+        ! resetting them on every timestep.
+      endif
+    endif
 
-        ! 3d diagnostics
-        if (allocated(tempo_diags%cloud_number_mixing_ratio) .and. allocated(tempo_main_diags%cloud_number_mixing_ratio)) then
-          tempo_diags%cloud_number_mixing_ratio(i,:,j) = tempo_main_diags%cloud_number_mixing_ratio
-        endif 
-        if (allocated(tempo_diags%rain_med_vol_diam) .and. allocated(tempo_main_diags%rain_med_vol_diam)) then
-          tempo_diags%rain_med_vol_diam(i,:,j) = tempo_main_diags%rain_med_vol_diam
-        endif 
-        if (allocated(tempo_diags%graupel_med_vol_diam) .and. allocated(tempo_main_diags%graupel_med_vol_diam)) then
-          tempo_diags%graupel_med_vol_diam(i,:,j) = tempo_main_diags%graupel_med_vol_diam
-        endif 
-        if (allocated(tempo_diags%re_cloud) .and. allocated(tempo_main_diags%re_cloud)) then
-          tempo_diags%re_cloud(i,:,j) = tempo_main_diags%re_cloud
-        endif 
-        if (allocated(tempo_diags%re_ice) .and. allocated(tempo_main_diags%re_ice)) then
-          tempo_diags%re_ice(i,:,j) = tempo_main_diags%re_ice
-        endif 
-        if (allocated(tempo_diags%re_snow) .and. allocated(tempo_main_diags%re_snow)) then
-          tempo_diags%re_snow(i,:,j) = tempo_main_diags%re_snow
-        endif 
-        if (allocated(tempo_diags%refl10cm) .and. allocated(tempo_main_diags%refl10cm)) then
-          tempo_diags%refl10cm(i,:,j) = tempo_main_diags%refl10cm
-        endif
-        if (allocated(tempo_diags%max_hail_diameter_sfc) .and. allocated(tempo_diags%max_hail_diameter_column) .and. allocated(tempo_main_diags%max_hail_diameter)) then
-          tempo_diags%max_hail_diameter_sfc(i,j) = tempo_main_diags%max_hail_diameter(1)
-          tempo_diags%max_hail_diameter_column(i,j) = maxval(tempo_main_diags%max_hail_diameter)
-        endif
+    ! (2) Microphysics over the tile, processed in block_stride x block_stride sub-tiles.
+    !! For each sub-tile: pack the host fields straight into the 1-based block workspace (the pack
+    !! plays the role of the gather), run tempo_main on the dense block (its=1..bi, jts=1..bj), then
+    !! unpack the updated fields back to the host model arrays and scatter the per-block diagnostics
+    !! into tempo_diags, all at absolute tile positions. tempo_main_diags is the block-sized
+    !! diagnostic workspace, reset each block. Columns are horizontally independent, so any block
+    !! size yields identical numerics; it only trades kernel granularity vs launch count.
+    !!   block_stride == 1          -> one tempo_main call per column (column/CPU form).
+    !!   block_stride >= tile extent -> a single block spanning the whole tile (plane/GPU form).
+      do j_out = jts, jte, bs
+        j0 = j_out
+        j1 = min(j_out + bs - 1, jte)
+        bj = j1 - j0 + 1
+        do i_out = its, ite, bs
+          i0 = i_out
+          i1 = min(i_out + bs - 1, ite)
+          bi = i1 - i0 + 1
 
-        ! return variables to model
-        do k = kts, kte
-          if (present(nc)) nc(i,k,j) = nc1d(k)
-          if (.not. tempo_cfgs%diagnostic_aerosols_flag) then
-            if (present(nwfa)) nwfa(i,k,j) = nwfa1d(k)
-            if (present(nifa)) nifa(i,k,j) = nifa1d(k)
+          ! pack host sub-tile -> 1-based block workspace (the pack is the gather; optionals guarded)
+          do jj = 1, bj
+            do ii = 1, bi
+              do k = kts, kte
+                if (use_temperature) then
+                  t3d(k,ii,jj) = t(i0+ii-1,k,j0+jj-1)
+                else
+                  t3d(k,ii,jj) = th(i0+ii-1,k,j0+jj-1) * pii(i0+ii-1,k,j0+jj-1)
+                endif
+                p3d(k,ii,jj)  = p(i0+ii-1,k,j0+jj-1)
+                w3d(k,ii,jj)  = w(i0+ii-1,k,j0+jj-1)
+                dz3d(k,ii,jj) = dz(i0+ii-1,k,j0+jj-1)
+                qv3d(k,ii,jj) = qv(i0+ii-1,k,j0+jj-1)
+                qc3d(k,ii,jj) = qc(i0+ii-1,k,j0+jj-1)
+                qi3d(k,ii,jj) = qi(i0+ii-1,k,j0+jj-1)
+                qr3d(k,ii,jj) = qr(i0+ii-1,k,j0+jj-1)
+                qs3d(k,ii,jj) = qs(i0+ii-1,k,j0+jj-1)
+                qg3d(k,ii,jj) = qg(i0+ii-1,k,j0+jj-1)
+                ni3d(k,ii,jj) = ni(i0+ii-1,k,j0+jj-1)
+                nr3d(k,ii,jj) = nr(i0+ii-1,k,j0+jj-1)
+                if (present(nc))   nc3d(k,ii,jj)   = nc(i0+ii-1,k,j0+jj-1)
+                if (present(nwfa)) nwfa3d(k,ii,jj) = nwfa(i0+ii-1,k,j0+jj-1)
+                if (present(nifa)) nifa3d(k,ii,jj) = nifa(i0+ii-1,k,j0+jj-1)
+                if (present(ng) .and. present(qb)) then
+                  ng3d(k,ii,jj) = ng(i0+ii-1,k,j0+jj-1)
+                  qb3d(k,ii,jj) = qb(i0+ii-1,k,j0+jj-1)
+                endif
+                if (present(qc_bl) .and. present(qcfrac_bl)) then
+                  qc_bl3d(k,ii,jj)     = qc_bl(i0+ii-1,k,j0+jj-1)
+                  qcfrac_bl3d(k,ii,jj) = qcfrac_bl(i0+ii-1,k,j0+jj-1)
+                endif
+              enddo
+            enddo
+          enddo
+          if (present(land_input)) then
+            do jj = 1, bj
+              do ii = 1, bi
+                land2d(ii,jj) = land_input(i0+ii-1,j0+jj-1)
+              enddo
+            enddo
           endif
-          if ((present(ng)) .and. (present(qb))) then
-            ng(i,k,j) = ng1d(k)
-            qb(i,k,j) = qb1d(k)
-          endif 
-          qv(i,k,j) = qv1d(k)
-          qc(i,k,j) = qc1d(k)
-          qi(i,k,j) = qi1d(k)
-          qr(i,k,j) = qr1d(k)
-          qs(i,k,j) = qs1d(k)
-          qg(i,k,j) = qg1d(k)
-          ni(i,k,j) = ni1d(k)
-          nr(i,k,j) = nr1d(k)
-          
-          ! tempo main returns temperature (t1d), so convert to theta if needed
+
+          ! reset per-block diagnostics to their initial values (matches the fresh source=
+          ! initialization the diagnostic allocation gets each timestep; block reuse must match it)
+          call tempo_run_reset_block_diags(tempo_main_diags, kts, kte, bi, bj)
+
+          call tempo_main(tempo_cfgs=tempo_cfgs, is_first_step=is_first_step, land2d=land2d, &
+            qv3d=qv3d, qc3d=qc3d, qi3d=qi3d, qr3d=qr3d, qs3d=qs3d, qg3d=qg3d, qb3d=qb3d, &
+            ni3d=ni3d, nr3d=nr3d, nc3d=nc3d, ng3d=ng3d, nwfa3d=nwfa3d, nifa3d=nifa3d, &
+            t3d=t3d, p3d=p3d, w3d=w3d, dz3d=dz3d, &
+            qcfrac3d=qcfrac3d, qifrac3d=qifrac3d, qc_bl3d=qc_bl3d, qcfrac_bl3d=qcfrac_bl3d, &
+            thten_bl3d=thten_bl3d, qvten_bl3d=qvten_bl3d, qcten_bl3d=qcten_bl3d, qiten_bl3d=qiten_bl3d, &
+            thten_lwrad3d=thten_lwrad3d, thten_swrad3d=thten_swrad3d, &
+            kts=kts, kte=kte, dt=dt, its=1, ite=bi, jts=1, jte=bj, tempo_main_diags=tempo_main_diags)
+
+          ! unpack updated block fields back to the host model arrays at absolute positions.
+          ! Split on use_temperature so the kernel only touches device-mapped fields (t XOR th,pii).
           if (use_temperature) then
-            t(i,k,j) = t1d(k)
-          else  
-            th(i,k,j) = t1d(k) / pii(i,k,j)
-          endif 
+            do jj = 1, bj
+              do ii = 1, bi
+                do k = kts, kte
+                  if (present(nc))   nc(i0+ii-1,k,j0+jj-1)   = nc3d(k,ii,jj)
+                  if (.not. diagnostic_aerosols) then
+                    if (present(nwfa)) nwfa(i0+ii-1,k,j0+jj-1) = nwfa3d(k,ii,jj)
+                    if (present(nifa)) nifa(i0+ii-1,k,j0+jj-1) = nifa3d(k,ii,jj)
+                  endif
+                  if (present(ng) .and. present(qb)) then
+                    ng(i0+ii-1,k,j0+jj-1) = ng3d(k,ii,jj)
+                    qb(i0+ii-1,k,j0+jj-1) = qb3d(k,ii,jj)
+                  endif
+                  qv(i0+ii-1,k,j0+jj-1) = qv3d(k,ii,jj)
+                  qc(i0+ii-1,k,j0+jj-1) = qc3d(k,ii,jj)
+                  qi(i0+ii-1,k,j0+jj-1) = qi3d(k,ii,jj)
+                  qr(i0+ii-1,k,j0+jj-1) = qr3d(k,ii,jj)
+                  qs(i0+ii-1,k,j0+jj-1) = qs3d(k,ii,jj)
+                  qg(i0+ii-1,k,j0+jj-1) = qg3d(k,ii,jj)
+                  ni(i0+ii-1,k,j0+jj-1) = ni3d(k,ii,jj)
+                  nr(i0+ii-1,k,j0+jj-1) = nr3d(k,ii,jj)
+                  t(i0+ii-1,k,j0+jj-1)  = t3d(k,ii,jj)
+                enddo
+              enddo
+            enddo
+          else
+            do jj = 1, bj
+              do ii = 1, bi
+                do k = kts, kte
+                  if (present(nc))   nc(i0+ii-1,k,j0+jj-1)   = nc3d(k,ii,jj)
+                  if (.not. diagnostic_aerosols) then
+                    if (present(nwfa)) nwfa(i0+ii-1,k,j0+jj-1) = nwfa3d(k,ii,jj)
+                    if (present(nifa)) nifa(i0+ii-1,k,j0+jj-1) = nifa3d(k,ii,jj)
+                  endif
+                  if (present(ng) .and. present(qb)) then
+                    ng(i0+ii-1,k,j0+jj-1) = ng3d(k,ii,jj)
+                    qb(i0+ii-1,k,j0+jj-1) = qb3d(k,ii,jj)
+                  endif
+                  qv(i0+ii-1,k,j0+jj-1) = qv3d(k,ii,jj)
+                  qc(i0+ii-1,k,j0+jj-1) = qc3d(k,ii,jj)
+                  qi(i0+ii-1,k,j0+jj-1) = qi3d(k,ii,jj)
+                  qr(i0+ii-1,k,j0+jj-1) = qr3d(k,ii,jj)
+                  qs(i0+ii-1,k,j0+jj-1) = qs3d(k,ii,jj)
+                  qg(i0+ii-1,k,j0+jj-1) = qg3d(k,ii,jj)
+                  ni(i0+ii-1,k,j0+jj-1) = ni3d(k,ii,jj)
+                  nr(i0+ii-1,k,j0+jj-1) = nr3d(k,ii,jj)
+                  th(i0+ii-1,k,j0+jj-1) = t3d(k,ii,jj) / pii(i0+ii-1,k,j0+jj-1)
+                enddo
+              enddo
+            enddo
+          endif
+
+          ! scatter the per-block diagnostics straight into tempo_diags at absolute positions
+          if (allocated(tempo_diags%rain_precip)) then
+            do jj = 1, bj
+              do ii = 1, bi
+                tempo_diags%rain_precip(i0+ii-1,j0+jj-1)                 = tempo_main_diags%rain_precip(ii,jj)
+                tempo_diags%cloud_precip(i0+ii-1,j0+jj-1)                = tempo_main_diags%cloud_precip(ii,jj)
+                tempo_diags%ice_liquid_equiv_precip(i0+ii-1,j0+jj-1)     = tempo_main_diags%ice_liquid_equiv_precip(ii,jj)
+                tempo_diags%snow_liquid_equiv_precip(i0+ii-1,j0+jj-1)    = tempo_main_diags%snow_liquid_equiv_precip(ii,jj)
+                tempo_diags%graupel_liquid_equiv_precip(i0+ii-1,j0+jj-1) = tempo_main_diags%graupel_liquid_equiv_precip(ii,jj)
+                tempo_diags%frozen_fraction(i0+ii-1,j0+jj-1)            = tempo_main_diags%frozen_fraction(ii,jj)
+                tempo_diags%frz_rain_precip(i0+ii-1,j0+jj-1)            = tempo_main_diags%frz_rain_precip(ii,jj)
+              enddo
+            enddo
+          endif
+
+          if (allocated(tempo_diags%cloud_number_mixing_ratio) .and. allocated(tempo_main_diags%cloud_number_mixing_ratio)) then
+            do jj = 1, bj
+              do ii = 1, bi
+                do k = kts, kte
+                  tempo_diags%cloud_number_mixing_ratio(i0+ii-1,k,j0+jj-1) = tempo_main_diags%cloud_number_mixing_ratio(k,ii,jj)
+                enddo
+              enddo
+            enddo
+          endif
+          if (allocated(tempo_diags%rain_med_vol_diam) .and. allocated(tempo_main_diags%rain_med_vol_diam)) then
+            do jj = 1, bj
+              do ii = 1, bi
+                do k = kts, kte
+                  tempo_diags%rain_med_vol_diam(i0+ii-1,k,j0+jj-1) = tempo_main_diags%rain_med_vol_diam(k,ii,jj)
+                enddo
+              enddo
+            enddo
+          endif
+          if (allocated(tempo_diags%graupel_med_vol_diam) .and. allocated(tempo_main_diags%graupel_med_vol_diam)) then
+            do jj = 1, bj
+              do ii = 1, bi
+                do k = kts, kte
+                  tempo_diags%graupel_med_vol_diam(i0+ii-1,k,j0+jj-1) = tempo_main_diags%graupel_med_vol_diam(k,ii,jj)
+                enddo
+              enddo
+            enddo
+          endif
+          if (allocated(tempo_diags%re_cloud) .and. allocated(tempo_main_diags%re_cloud)) then
+            do jj = 1, bj
+              do ii = 1, bi
+                do k = kts, kte
+                  tempo_diags%re_cloud(i0+ii-1,k,j0+jj-1) = tempo_main_diags%re_cloud(k,ii,jj)
+                  tempo_diags%re_ice(i0+ii-1,k,j0+jj-1)   = tempo_main_diags%re_ice(k,ii,jj)
+                  tempo_diags%re_snow(i0+ii-1,k,j0+jj-1)  = tempo_main_diags%re_snow(k,ii,jj)
+                enddo
+              enddo
+            enddo
+          endif
+          if (allocated(tempo_diags%refl10cm) .and. allocated(tempo_main_diags%refl10cm)) then
+            do jj = 1, bj
+              do ii = 1, bi
+                do k = kts, kte
+                  tempo_diags%refl10cm(i0+ii-1,k,j0+jj-1) = tempo_main_diags%refl10cm(k,ii,jj)
+                enddo
+              enddo
+            enddo
+          endif
+          if (allocated(tempo_diags%max_hail_diameter_sfc) .and. allocated(tempo_diags%max_hail_diameter_column) &
+              .and. allocated(tempo_main_diags%max_hail_diameter)) then
+            do jj = 1, bj
+              do ii = 1, bi
+                tempo_diags%max_hail_diameter_sfc(i0+ii-1,j0+jj-1) = tempo_main_diags%max_hail_diameter(kts,ii,jj)
+                hail_col_max = tempo_main_diags%max_hail_diameter(kts,ii,jj)
+                do kk = kts + 1, kte
+                  hail_col_max = max(hail_col_max, tempo_main_diags%max_hail_diameter(kk,ii,jj))
+                enddo
+                tempo_diags%max_hail_diameter_column(i0+ii-1,j0+jj-1) = hail_col_max
+              enddo
+            enddo
+          endif
         enddo
       enddo
-    enddo
+
+
+    !! ============================================================
+    !! Explicit OpenACC data movement: exit / copyout
+    !! Mirror the enter-data block above. tempo_main_diags%* are device-only working
+    !! buffers (delete, no copyout). tempo_diags%* + host inout fields are copied back.
+    !! Order: most-derived first so device images outlive any final references.
+    !! ============================================================
+
+    if (allocated(tempo_main_diags%re_cloud)) then
+    endif
+    if (allocated(tempo_main_diags%refl10cm)) then
+    endif
+    if (allocated(tempo_main_diags%max_hail_diameter)) then
+    endif
+    if (allocated(tempo_main_diags%graupel_med_vol_diam)) then
+    endif
+    if (allocated(tempo_main_diags%rain_med_vol_diam)) then
+    endif
+    if (allocated(tempo_main_diags%cloud_number_mixing_ratio)) then
+    endif
+
+    if (present(thten_swrad)) then
+      if (xfer_arguments) then
+      endif
+    endif
+    if (present(thten_lwrad)) then
+      if (xfer_arguments) then
+      endif
+    endif
+    if (present(qiten_bl)) then
+      if (xfer_arguments) then
+      endif
+    endif
+    if (present(qcten_bl)) then
+      if (xfer_arguments) then
+      endif
+    endif
+    if (present(qvten_bl)) then
+      if (xfer_arguments) then
+      endif
+    endif
+    if (present(thten_bl)) then
+      if (xfer_arguments) then
+      endif
+    endif
+    if (present(qcfrac_bl)) then
+      if (xfer_arguments) then
+      endif
+    endif
+    if (present(qc_bl)) then
+      if (xfer_arguments) then
+      endif
+    endif
+    if (present(qifrac)) then
+      if (xfer_arguments) then
+      endif
+    endif
+    if (present(qcfrac)) then
+      if (xfer_arguments) then
+      endif
+    endif
+    if (present(qb)) then
+      if (xfer_arguments) then
+      endif
+    endif
+    if (present(ng)) then
+      if (xfer_arguments) then
+      endif
+    endif
+    if (present(nifa)) then
+      if (xfer_arguments) then
+      endif
+    endif
+    if (present(nwfa)) then
+      if (xfer_arguments) then
+      endif
+    endif
+    if (present(nc)) then
+      if (xfer_arguments) then
+      endif
+    endif
+
+    if (present(land_input)) then
+      if (xfer_arguments) then
+      endif
+    endif
+
+
+    if (xfer_arguments) then
+      call tempo_run_exit_data(tempo_cfgs, tempo_diags, use_temperature, &
+        t=t, th=th, pii=pii, p=p, w=w, dz=dz, qv=qv, qc=qc, qr=qr, qi=qi, qs=qs, qg=qg, ni=ni, nr=nr, &
+        nc=nc, nwfa=nwfa, nifa=nifa, ng=ng, qb=qb, qcfrac=qcfrac, qifrac=qifrac, qc_bl=qc_bl, &
+        qcfrac_bl=qcfrac_bl, thten_bl=thten_bl, qvten_bl=qvten_bl, qcten_bl=qcten_bl, qiten_bl=qiten_bl, &
+        thten_lwrad=thten_lwrad, thten_swrad=thten_swrad, kts=kts, kte=kte, its=its, ite=ite, jts=jts, jte=jte)
+    endif
+
+
   end subroutine tempo_run
+
+  subroutine tempo_run_enter_data(tempo_cfgs, tempo_diags, use_temperature, &
+      t, th, pii, p, w, dz, qv, qc, qr, qi, qs, qg, ni, nr, &
+      nc, nwfa, nifa, ng, qb, qcfrac, qifrac, qc_bl, qcfrac_bl, &
+      thten_bl, qvten_bl, qcten_bl, qiten_bl, thten_lwrad, thten_swrad, &
+      kts, kte, its, ite, jts, jte)
+    !! Device data setup for tempo_run dummy arguments (call before the timestep loop).
+    type(ty_tempo_cfgs), intent(in) :: tempo_cfgs
+    type(ty_tempo_driver_diags), intent(inout) :: tempo_diags
+    logical, intent(in) :: use_temperature
+    integer, intent(in) :: kts, kte, its, ite, jts, jte
+    real(wp), dimension(:,:,:), intent(inout), optional :: t, th
+    real(wp), dimension(:,:,:), intent(in), optional :: pii
+    real(wp), dimension(:,:,:), intent(in) :: p, w, dz
+    real(wp), dimension(:,:,:), intent(inout) :: qv, qc, qr, qi, qs, qg, ni, nr
+    real(wp), dimension(:,:,:), intent(inout), optional :: nc, nwfa, nifa, ng, qb
+    real(wp), dimension(:,:,:), intent(inout), optional :: qcfrac, qifrac
+    real(wp), dimension(:,:,:), intent(in), optional :: qc_bl, qcfrac_bl
+    real(wp), dimension(:,:,:), intent(in), optional :: thten_bl, qvten_bl, qcten_bl, qiten_bl
+    real(wp), dimension(:,:,:), intent(in), optional :: thten_lwrad, thten_swrad
+
+    call tempo_run_setup_diags(tempo_cfgs, tempo_diags, kts, kte, its, ite, jts, jte)
+
+    if (use_temperature) then
+    else
+    endif
+    if (present(nc)) then
+    endif
+    if (present(nwfa)) then
+    endif
+    if (present(nifa)) then
+    endif
+    if (present(ng)) then
+    endif
+    if (present(qb)) then
+    endif
+    if (present(qcfrac)) then
+    endif
+    if (present(qifrac)) then
+    endif
+    if (present(qc_bl)) then
+    endif
+    if (present(qcfrac_bl)) then
+    endif
+    if (present(thten_bl)) then
+    endif
+    if (present(qvten_bl)) then
+    endif
+    if (present(qcten_bl)) then
+    endif
+    if (present(qiten_bl)) then
+    endif
+    if (present(thten_lwrad)) then
+    endif
+    if (present(thten_swrad)) then
+    endif
+
+    if (allocated(tempo_diags%rain_precip)) then
+    endif
+    if (allocated(tempo_diags%cloud_number_mixing_ratio)) then
+    endif
+    if (allocated(tempo_diags%rain_med_vol_diam)) then
+    endif
+    if (allocated(tempo_diags%graupel_med_vol_diam)) then
+    endif
+    if (allocated(tempo_diags%refl10cm)) then
+    endif
+    if (allocated(tempo_diags%re_cloud)) then
+    endif
+    if (allocated(tempo_diags%max_hail_diameter_sfc)) then
+    endif
+    call tempo_run_reset_diags_device(tempo_diags, kts, kte, its, ite, jts, jte)
+  end subroutine tempo_run_enter_data
+
+
+  subroutine tempo_run_exit_data(tempo_cfgs, tempo_diags, use_temperature, &
+      t, th, pii, p, w, dz, qv, qc, qr, qi, qs, qg, ni, nr, &
+      nc, nwfa, nifa, ng, qb, qcfrac, qifrac, qc_bl, qcfrac_bl, &
+      thten_bl, qvten_bl, qcten_bl, qiten_bl, thten_lwrad, thten_swrad, &
+      kts, kte, its, ite, jts, jte)
+    !! Device-to-host transfer for tempo_run dummy arguments (call after the timestep loop).
+    type(ty_tempo_cfgs), intent(in) :: tempo_cfgs
+    type(ty_tempo_driver_diags), intent(inout) :: tempo_diags
+    logical, intent(in) :: use_temperature
+    integer, intent(in) :: kts, kte, its, ite, jts, jte
+    real(wp), dimension(:,:,:), intent(inout), optional :: t, th
+    real(wp), dimension(:,:,:), intent(in), optional :: pii
+    real(wp), dimension(:,:,:), intent(in) :: p, w, dz
+    real(wp), dimension(:,:,:), intent(inout) :: qv, qc, qr, qi, qs, qg, ni, nr
+    real(wp), dimension(:,:,:), intent(inout), optional :: nc, nwfa, nifa, ng, qb
+    real(wp), dimension(:,:,:), intent(inout), optional :: qcfrac, qifrac
+    real(wp), dimension(:,:,:), intent(in), optional :: qc_bl, qcfrac_bl
+    real(wp), dimension(:,:,:), intent(in), optional :: thten_bl, qvten_bl, qcten_bl, qiten_bl
+    real(wp), dimension(:,:,:), intent(in), optional :: thten_lwrad, thten_swrad
+
+    if (allocated(tempo_diags%max_hail_diameter_sfc)) then
+    endif
+    if (allocated(tempo_diags%re_cloud)) then
+    endif
+    if (allocated(tempo_diags%refl10cm)) then
+    endif
+    if (allocated(tempo_diags%graupel_med_vol_diam)) then
+    endif
+    if (allocated(tempo_diags%rain_med_vol_diam)) then
+    endif
+    if (allocated(tempo_diags%cloud_number_mixing_ratio)) then
+    endif
+    if (allocated(tempo_diags%rain_precip)) then
+    endif
+
+    if (present(thten_swrad)) then
+    endif
+    if (present(thten_lwrad)) then
+    endif
+    if (present(qiten_bl)) then
+    endif
+    if (present(qcten_bl)) then
+    endif
+    if (present(qvten_bl)) then
+    endif
+    if (present(thten_bl)) then
+    endif
+    if (present(qcfrac_bl)) then
+    endif
+    if (present(qc_bl)) then
+    endif
+    if (present(qifrac)) then
+    endif
+    if (present(qcfrac)) then
+    endif
+    if (present(qb)) then
+    endif
+    if (present(ng)) then
+    endif
+    if (present(nifa)) then
+    endif
+    if (present(nwfa)) then
+    endif
+    if (present(nc)) then
+    endif
+    if (use_temperature) then
+    else
+    endif
+  end subroutine tempo_run_exit_data
+
+
+  subroutine tempo_run_sync_host_diags(tempo_diags)
+    type(ty_tempo_driver_diags), intent(inout) :: tempo_diags
+    if (allocated(tempo_diags%max_hail_diameter_sfc)) then
+    endif
+    if (allocated(tempo_diags%re_cloud)) then
+    endif
+    if (allocated(tempo_diags%refl10cm)) then
+    endif
+    if (allocated(tempo_diags%graupel_med_vol_diam)) then
+    endif
+    if (allocated(tempo_diags%rain_med_vol_diam)) then
+    endif
+    if (allocated(tempo_diags%cloud_number_mixing_ratio)) then
+    endif
+    if (allocated(tempo_diags%rain_precip)) then
+    endif
+  end subroutine tempo_run_sync_host_diags
+
+
+  subroutine tempo_run_sync_host_fields(use_temperature, t, th, qv, qc, qr, qi, qs, qg, ni, nr, nc, nwfa, nifa, ng, qb)
+    logical, intent(in) :: use_temperature
+    real(wp), dimension(:,:,:), intent(inout), optional :: t, th
+    real(wp), dimension(:,:,:), intent(inout) :: qv, qc, qr, qi, qs, qg, ni, nr
+    real(wp), dimension(:,:,:), intent(inout), optional :: nc, nwfa, nifa, ng, qb
+    if (use_temperature) then
+      if (present(t)) then
+      endif
+    else
+      if (present(th)) then
+      endif
+    endif
+    if (present(nc)) then
+    endif
+    if (present(nwfa)) then
+    endif
+    if (present(nifa)) then
+    endif
+    if (present(ng)) then
+    endif
+    if (present(qb)) then
+    endif
+  end subroutine tempo_run_sync_host_fields
+
 
 
   subroutine tempo_aerosol_surface_emissions(dt, nwfa, nwfa2d, ims, ime, jms, jme, kms, kme, kts, its, ite, jts, jte)
@@ -615,6 +1326,8 @@ module module_mp_tempo_driver
     read(mp_unit) tni_qcfz
 
     close(unit=mp_unit)
+
+    !! push freezewater tables to device (host read; no managed memory)
   end subroutine read_table_freezewater
 
 
@@ -662,6 +1375,8 @@ module module_mp_tempo_driver
     read(mp_unit) tnr_sacr1
     read(mp_unit) tnr_sacr2
     close(unit=mp_unit)
+
+    !! push rain-snow collection tables to device (host read; no managed memory)
   end subroutine read_table_qr_acr_qs
 
 
@@ -701,6 +1416,8 @@ module module_mp_tempo_driver
     read(mp_unit) tnr_racg
     read(mp_unit) tnr_gacr
     close(unit=mp_unit)
+
+    !! push rain-graupel collection tables to device (host read; no managed memory)
   end subroutine read_table_qr_acr_qg
 
 
@@ -796,6 +1513,7 @@ module module_mp_tempo_driver
   subroutine init_ml_data()
     !! initialize machine learning data for tempo microphysics
     type(ty_tempo_ml_data), dimension(1) :: tempo_ml_data
+
 
     ! cloud water
     tempo_ml_data(1)%input_size = nc_ml_input

@@ -141,6 +141,7 @@ module module_mp_tempo_params
   real(dp), parameter :: gonv_min = 1.e2_dp !! minimum graupel y-intercept \([m^{-4}]\)
   real(dp), parameter :: gonv_max = 1.e6_dp !! maximum graupel y-intercept \([m^{-4}]\)
 
+
   real(wp), dimension(nrhg), parameter :: rho_g = [50._wp, 100._wp, 200._wp, 300._wp, 400._wp, &
     500._wp, 600._wp, 700._wp, 800._wp] !! !! densities of graupel when hail_aware = true \([kg\, m^{-3}]\)
 
@@ -376,7 +377,21 @@ module module_mp_tempo_params
   real(table_dp), allocatable, dimension(:,:,:,:) :: tpi_qcfz, tni_qcfz !! cloud droplet freezing data arrays
   real(table_dp), allocatable, dimension(:,:,:,:) :: tpi_qrfz, tpg_qrfz, tni_qrfz, tnr_qrfz !! rain freezing data arrays
   real(dp), allocatable, dimension(:,:) :: tps_iaus, tni_iaus, tpi_ide !! cloud ice depositional growth and conversion to snow data array
-    
+
+  !! OpenACC: module variables read by !$acc routine procedures (utils graupel_init/snow_moments; main;
+  !! koop/demott + get_*_table_index + rain sedimentation helpers; diags). Sync host with acc update in
+  !! initialize_parameters / initialize_bins_for_tables; t_efrw/t_efsw after compute_efrw/compute_efsw (utils).
+  !! ocms/ocmg/obms/obmg: melting reflectivity + rayleigh_soak_wetgraupel (module_mp_tempo_diags).
+
+  !! Lookup tables filled by reading binary files (read_table_freezewater / read_table_qr_acr_qs /
+  !! read_table_qr_acr_qg in module_mp_tempo_driver). Declared create here so host allocate() also
+  !! provisions the device-side image; an !$acc update device is issued after the host read in the
+  !! driver to push table contents to GPU memory before tempo_main kernels index them.
+
+  !! Lookup tables filled by host-side compute in module_mp_tempo_utils (compute_drop_evap, qi_aut_qs).
+  !! update device calls already live in those routines; declare here so the host allocate() pairs
+  !! with a device-side allocation when managed memory is disabled.
+
   ! -------------------------------------------------------------------------------------------------------
   ! -------------------------------------------------------------------------------------------------------
   contains
@@ -608,6 +623,8 @@ module module_mp_tempo_params
 
     ! melting of graupel
     t1_qg_me = pi * 4._wp * c_cube * olfus * 0.86_wp * cgg(10,1)
+
+
   end subroutine initialize_parameters
     
 
@@ -656,6 +673,7 @@ module module_mp_tempo_params
       highbin=3000.0_dp, bins=t_nc)
     t_nc = t_nc * 1.0e6_dp
     nic1 = real(log(t_nc(nbc)/t_nc(1)), kind=dp)
+
   end subroutine initialize_bins_for_tables
 
 
@@ -690,6 +708,8 @@ module module_mp_tempo_params
       ! bins of graupel (from 100 microns up to 5 cm)
     call create_bins(numbins=radar_bins, lowbin=lowbin, &
       highbin=g_highbin, bins=gbins_radar, deltabins=dgbins_radar)
+
+    !! OpenACC: melting reflectivity routines index these on device (module_mp_tempo_diags).
   end subroutine initialize_bins_for_radar
 
 
