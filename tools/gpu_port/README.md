@@ -93,6 +93,30 @@ behaves as in rc.1:
 
 Not yet checked: any GPU build or run (nvfortran `-acc`), and host models.
 
+### OpenACC with gfortran (host fallback)
+
+gfortran 14 with `-fopenacc` and no GPU runs the OpenACC regions on the CPU,
+with the `_OPENACC` defaults (whole tile per block). After the workarounds
+below, applied in a scratch copy only, it matches rc.1 (built with the same
+compiler) bit for bit in all 122 outputs, with `-c 4`, `-c 4 -s 1` and
+`-c 5 -s 2`, and in the multi-column check. This checks the directives'
+data handling on the host, not GPU correctness or speed.
+
+gfortran rejects or miscompiles four constructs from PR 40 that nvfortran
+apparently accepts. They are left as in the PR, for the nvfortran build:
+
+| Construct | gfortran | Portable form |
+| --- | --- | --- |
+| `parameter` arrays used in `!$acc routine` code (`nc_ml_*` in `ml.F90`, with a `declare copyin` on them; `ta_na`, `ta_ww` in `params.F90`) | error: not a variable / requires `declare` | saved module variables with `!$acc declare copyin` |
+| `exit` inside `!$acc loop seq` (6 empty-column checks in the fall-speed and sedimentation routines) | error | drop the `loop seq` line |
+| `!$acc loop vector` inside `!$acc loop gang vector collapse(2)` (`riming`, `ice_nucleation`, `ice_processes`, `melting`, `aerosol_scavenging`) | error; the OpenACC spec forbids nested vector loops | `!$acc loop seq` |
+| `tend%...` inside compute regions through `associate (tend => tend_tile_module)` | wrong array bounds at run time | use `tend_tile_module%...` |
+
+Two problems that would affect any compiler are fixed on this branch: a
+`private` clause that contained a `parameter` declaration (from the port), and
+the optional argument `n` referenced inside compute regions when absent (now
+copied to a local first).
+
 Deviations from the base found in PR 40 and fixed here, in addition to the
 patch below. Most of the non-GPU ones are not changes made in the PR: the
 rewritten files started from v3.0.x code, so later upstream fixes from

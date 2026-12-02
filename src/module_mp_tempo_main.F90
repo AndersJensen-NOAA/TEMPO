@@ -2360,6 +2360,7 @@ module module_mp_tempo_main
     integer, dimension(TEMPO_ITS:TEMPO_ITE, TEMPO_JTS:TEMPO_JTE), intent(in), optional :: substeps_sedi
     logical, intent(in), optional :: update_qr_nr_state, substep_mode
     integer, intent(in), optional :: n
+    integer :: n_sub  !! local copy of n: an absent optional must not be referenced inside an OpenACC compute region
     integer :: i, j, k
     real(dp) :: lamr
     logical :: hit_limit
@@ -2380,6 +2381,8 @@ module module_mp_tempo_main
       endif
     endif
 
+    n_sub = 0
+    if (present(n)) n_sub = n
     !$acc data create(qwork, nwork)
     !$acc parallel
     !$acc loop gang vector collapse(2) private(lamr, hit_limit)
@@ -2390,7 +2393,7 @@ module module_mp_tempo_main
         endif
         if (use_substep) then
           if (.not. col_any(i, j)) cycle
-          if (n > substeps_sedi(i, j)) cycle
+          if (n_sub > substeps_sedi(i, j)) cycle
         endif
 
         qwork(kts:kte, i, j) = qr3d(kts:kte, i, j)
@@ -2626,6 +2629,7 @@ module module_mp_tempo_main
     logical, dimension(TEMPO_ITS:TEMPO_ITE, TEMPO_JTS:TEMPO_JTE), intent(in), optional :: col_mask !! only update columns where true
     logical, intent(in), optional :: update_qg_ng_qb_state, substep_mode
     integer, intent(in), optional :: n
+    integer :: n_sub  !! local copy of n: an absent optional must not be referenced inside an OpenACC compute region
     integer :: i, j, k
     real(dp) :: lamg, ygra1, zans1, n0_exp, lam_exp
     logical :: hit_limit
@@ -2650,6 +2654,8 @@ module module_mp_tempo_main
       endif
     endif
 
+    n_sub = 0
+    if (present(n)) n_sub = n
     !$acc data create(qwork, nwork, qbwork)
     !$acc parallel
     !$acc loop gang vector collapse(2) private(lamg, ygra1, zans1, n0_exp, lam_exp, hit_limit)
@@ -2660,7 +2666,7 @@ module module_mp_tempo_main
         endif
         if (use_substep) then
           if (.not. col_any(i, j)) cycle
-          if (n > substeps_sedi(i, j)) cycle
+          if (n_sub > substeps_sedi(i, j)) cycle
         endif
         if (use_mask) then
           if (.not. col_mask(i, j)) cycle
@@ -3118,7 +3124,7 @@ module module_mp_tempo_main
         if (present(column_mp_active)) active_col = column_mp_active(i, j)
         if (active_col) then
 
-        !$acc loop vector private(orho, lfus2, massg_sources, volg_sources, dens_weight, final_weight, frozen_terms, riming_terms, dens_pm, rho_scw, rho_gcw, rho_src, p_mean = 5._wp   ! power-mean exponent for density weighting)
+        !$acc loop vector private(orho, lfus2, massg_sources, volg_sources, dens_weight, final_weight, frozen_terms, riming_terms, dens_pm, rho_scw, rho_gcw, rho_src)
         do k = kts, kte
           orho = 1./rho(k,i,j)
           lfus2 = lsub - lvap(k,i,j)
@@ -3229,6 +3235,7 @@ module module_mp_tempo_main
     integer, intent(in) :: kts, kte, its, ite, jts, jte
     real(wp), intent(in) :: dt, limit
     integer, intent(in), optional :: n
+    integer :: n_sub  !! local copy of n: an absent optional must not be referenced inside an OpenACC compute region
     real(wp), dimension(kts:kte, TEMPO_ITS:TEMPO_ITE, TEMPO_JTS:TEMPO_JTE), intent(in) :: dz3d, rho
     real(wp), dimension(kts:kte+1, TEMPO_ITS:TEMPO_ITE, TEMPO_JTS:TEMPO_JTE), intent(in) :: vt
     real(wp), dimension(kts:kte, TEMPO_ITS:TEMPO_ITE, TEMPO_JTS:TEMPO_JTE), intent(inout) :: xr, xten
@@ -3242,13 +3249,15 @@ module module_mp_tempo_main
 
     use_n = present(n)
 
+    n_sub = 0
+    if (present(n)) n_sub = n
     !$acc parallel
     !$acc loop gang collapse(2) private(sed_r, ktop, steps, odz, orho, k, n_ok)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         if (column_mp_active(i,j) .and. col_any(i,j)) then
           n_ok = .true.
-          if (use_n) n_ok = (n <= substeps_sedi(i,j))
+          if (use_n) n_ok = (n_sub <= substeps_sedi(i,j))
           if (n_ok) then
 
             steps = substeps_sedi(i,j)
@@ -3488,6 +3497,7 @@ module module_mp_tempo_main
     logical, dimension(TEMPO_ITS:TEMPO_ITE, TEMPO_JTS:TEMPO_JTE), intent(in), optional :: column_mp_active, col_any
     logical, intent(in), optional :: l_gr_flag, substep_mode !! l_gr_flag: skip column if no rain (any(l_qr))
     integer, intent(in), optional :: n
+    integer :: n_sub  !! local copy of n: an absent optional must not be referenced inside an OpenACC compute region
     integer :: i, j, k
     real(wp) :: dz_by_vt
     real(dp) :: lamr
@@ -3505,6 +3515,8 @@ module module_mp_tempo_main
       endif
     endif
 
+    n_sub = 0
+    if (present(n)) n_sub = n
     !$acc parallel
     !$acc loop gang vector collapse(2) private(lamr, dz_by_vt, col_has_qr)
     do j = TEMPO_JTS, TEMPO_JTE
@@ -3514,7 +3526,7 @@ module module_mp_tempo_main
         endif
         if (use_substep) then
           if (.not. col_any(i, j)) cycle
-          if (n > substeps_sedi(i, j)) cycle
+          if (n_sub > substeps_sedi(i, j)) cycle
         elseif (gr_skip_if_empty) then
           col_has_qr = .false.
           !$acc loop seq
@@ -3575,6 +3587,7 @@ module module_mp_tempo_main
     logical, dimension(TEMPO_ITS:TEMPO_ITE, TEMPO_JTS:TEMPO_JTE), intent(in), optional :: column_mp_active, col_any
     logical, intent(in), optional :: l_qh_flag, substep_mode !! l_qh_flag: skip column if no hail (any(l_qh))
     integer, intent(in), optional :: n
+    integer :: n_sub  !! local copy of n: an absent optional must not be referenced inside an OpenACC compute region
     integer :: i, j, k
     real(wp) :: dz_by_vt, vth
     logical :: use_cmp, skip_if_empty, col_has_qh, use_substep
@@ -3591,6 +3604,8 @@ module module_mp_tempo_main
       endif
     endif
 
+    n_sub = 0
+    if (present(n)) n_sub = n
     !$acc parallel
     !$acc loop gang vector collapse(2) private(dz_by_vt, vth, col_has_qh)
     do j = TEMPO_JTS, TEMPO_JTE
@@ -3600,7 +3615,7 @@ module module_mp_tempo_main
         endif
         if (use_substep) then
           if (.not. col_any(i, j)) cycle
-          if (n > substeps_sedi(i, j)) cycle
+          if (n_sub > substeps_sedi(i, j)) cycle
         elseif (skip_if_empty) then
           col_has_qh = .false.
           !$acc loop seq
@@ -3664,6 +3679,7 @@ module module_mp_tempo_main
     logical, intent(in), optional :: l_gg_flag, substep_mode !! l_gg_flag: skip column if no graupel (any(l_qg))
     real(wp), dimension(kts:kte, TEMPO_ITS:TEMPO_ITE, TEMPO_JTS:TEMPO_JTE), intent(in), optional :: qb3d
     integer, intent(in), optional :: n
+    integer :: n_sub  !! local copy of n: an absent optional must not be referenced inside an OpenACC compute region
     integer :: i, j, k
     real(wp) :: dz_by_vt, dens_g, afall, bfall
     logical :: use_cmp, gg_skip_if_empty, col_has_qg, use_qb3d, use_substep
@@ -3681,6 +3697,8 @@ module module_mp_tempo_main
       endif
     endif
 
+    n_sub = 0
+    if (present(n)) n_sub = n
     !$acc parallel
     !$acc loop gang vector collapse(2) private(dz_by_vt, dens_g, afall, bfall, col_has_qg)
     do j = TEMPO_JTS, TEMPO_JTE
@@ -3690,7 +3708,7 @@ module module_mp_tempo_main
         endif
         if (use_substep) then
           if (.not. col_any(i, j)) cycle
-          if (n > substeps_sedi(i, j)) cycle
+          if (n_sub > substeps_sedi(i, j)) cycle
         elseif (gg_skip_if_empty) then
           col_has_qg = .false.
           !$acc loop seq
