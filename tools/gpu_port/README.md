@@ -38,6 +38,24 @@ tools/gpu_port/bfb_compare.py /tmp/ref /tmp/new
 A run takes under a minute. Two runs of the same commit compare bit for bit
 (checked on `tempo_v3.3.0-rc.1` with gfortran 12.4).
 
+## Benchmarking options
+
+`run_tempo_tests` takes two options (from PR 40's test harness):
+
+- `-c <n>` runs every test on an n x n tile of identical columns;
+- `-s <n>` sets the `tempo_run` block size (1 = one column per block,
+  default = the whole tile).
+
+It prints the wall-clock time of each test to standard output. Output files
+always hold column (1,1), so with any options they must match the
+single-column run bit for bit (checked for `-c 3`, `-c 3 -s 1`, `-c 4 -s 2`
+and `-c 5 -s 2`). `bfb_run.sh` passes options through `RUN_TEMPO_TESTS_ARGS`:
+
+```bash
+RUN_TEMPO_TESTS_ARGS="-c 4 -s 2" tools/gpu_port/bfb_run.sh WORKTREE /tmp/c4s2
+tools/gpu_port/bfb_compare.py /tmp/ref /tmp/c4s2
+```
+
 ## Multi-column check
 
 The CI tests use one column, so they never exercise the tiled code.

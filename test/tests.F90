@@ -7,10 +7,44 @@ module tests
 
   public :: test_tempo_init, test_graupel_sedimentation, test_snow_sedimentation, &
     test_cloud_number_aerosolaware, test_cloud_number_non_aerosolaware, &
-    test_cloud_number_ml, test_ml_cloud_effective_radius, test_water_conservation
+    test_cloud_number_ml, test_ml_cloud_effective_radius, test_water_conservation, &
+    set_ncells, set_stride
+
+  ! benchmarking options (run_tempo_tests -c / -s); the defaults reproduce the single-column tests.
+  ! every test runs on an ncells x ncells tile of identical columns and writes results for column (1,1)
+  integer :: ncells = 1 !! number of columns in each horizontal direction
+  integer :: test_stride = -1 !! tempo_run block size; <= 0 means one block for the whole tile
 
   type(ty_tempo_cfgs) :: tempo_cfgs
   contains
+
+  subroutine set_ncells(n)
+    !! sets the number of columns in each horizontal direction (n x n tile)
+    integer, intent(in) :: n
+    ncells = max(1, n)
+  end subroutine set_ncells
+
+
+  subroutine set_stride(n)
+    !! sets the tempo_run block size (1 = one column per block; <= 0 = whole tile)
+    integer, intent(in) :: n
+    test_stride = n
+  end subroutine set_stride
+
+
+  subroutine fill_columns(x, profile)
+    !! copies a vertical profile into every column of the tile
+    use module_mp_tempo_params, only : wp
+    real(wp), dimension(:,:,:), intent(inout) :: x
+    real(wp), dimension(:), intent(in) :: profile
+    integer :: i, j
+    do j = 1, size(x, 3)
+      do i = 1, size(x, 1)
+        x(i,:,j) = profile
+      enddo
+    enddo
+  end subroutine fill_columns
+
 
   subroutine test_tempo_init()
     !! test tempo initialization procedure
@@ -29,10 +63,10 @@ module tests
     real(wp), intent(in) :: dt
     logical, intent(in) :: semi_sedi
     integer, parameter :: nz = 59
-    integer, parameter :: ids = 1, ide = 1, ims = 1, ime = 1, its = 1, ite = 1
-    integer, parameter :: jds = 1, jde = 1, jms = 1, jme = 1, jts = 1, jte = 1
+    integer :: ids, ide, ims, ime, its, ite
+    integer :: jds, jde, jms, jme, jts, jte
     integer, parameter :: kds = 1, kde = nz, kms = 1, kme = nz, kts = 1, kte = nz
-    real(wp), dimension(its:ite, kts:kte, jts:jte) :: qv, t, th, pii, p, w, dz, &
+    real(wp), dimension(ncells, kts:kte, ncells) :: qv, t, th, pii, p, w, dz, &
       qc, qr, qi, qs, qg, ni, nr, ng, qb
     real(wp), dimension(nz) :: klevs_in, qv_in, qc_in, qr_in, qi_in, qs_in, &
       qg_in, ni_in, nr_in, nc_in, nwfa_in, nifa_in, theta_in, ng_in, volg_in, &
@@ -44,6 +78,9 @@ module tests
     type(ty_tempo_cfgs) :: tempo_cfgs
     integer :: io1, io2, io3, io4, k, total_timesteps
     integer, parameter :: integration_time = 1200
+
+    ids = 1; ide = ncells; ims = 1; ime = ncells; its = 1; ite = ncells
+    jds = 1; jde = ncells; jms = 1; jme = ncells; jts = 1; jte = ncells
 
     write(dt_string, '(I7)') int(dt)
     
@@ -64,10 +101,10 @@ module tests
     end do
     close(io1)
 
-    qv(1,:,1) = qv_in
-    t(1,:,1) = theta_in * (pressure_in/100000.)**0.286
-    p(1,:,1) = pressure_in
-    dz(1,:,1) = dz_in
+    call fill_columns(qv, qv_in)
+    call fill_columns(t, theta_in * (pressure_in/100000.)**0.286)
+    call fill_columns(p, pressure_in)
+    call fill_columns(dz, dz_in)
     w = 0._wp
     qc = 0._wp
     qr = 0._wp
@@ -75,9 +112,9 @@ module tests
     qi = 0._wp
     qs = 0._wp
     ni = 0._wp
-    qg(1,:,1) = qg_in
-    ng(1,:,1) = ng_in
-    qb(1,:,1) = volg_in * 1000. ! convert meters^3 -> liters
+    call fill_columns(qg, qg_in)
+    call fill_columns(ng, ng_in)
+    call fill_columns(qb, volg_in * 1000.) ! convert meters^3 -> liters
 
     ! set configs
     tempo_cfgs%turn_off_micro_flag = .true.
@@ -96,7 +133,7 @@ module tests
                       kds=kds, kde=kde, kms=kms, kme=kme, kts=kts, kte=kte, &
                       t=t, p=p, w=w, dz=dz, qv=qv, th=th, pii=pii, &
                       qc=qc, qr=qr, qi=qi, qs=qs, qg=qg,  ni=ni, nr=nr, ng=ng, qb=qb, &
-                      tempo_diags=tempo_driver_diags)
+                      tempo_diags=tempo_driver_diags, stride=test_stride)
       precip_sum = precip_sum + tempo_driver_diags%graupel_liquid_equiv_precip(1,1)
       write(io2,'(I7, 1E12.4)') int(itimestep*dt), precip_sum
 
@@ -135,10 +172,10 @@ module tests
     integer :: itimestep
     real(wp), intent(in) :: dt
     integer, parameter :: nz = 59
-    integer, parameter :: ids = 1, ide = 1, ims = 1, ime = 1, its = 1, ite = 1
-    integer, parameter :: jds = 1, jde = 1, jms = 1, jme = 1, jts = 1, jte = 1
+    integer :: ids, ide, ims, ime, its, ite
+    integer :: jds, jde, jms, jme, jts, jte
     integer, parameter :: kds = 1, kde = nz, kms = 1, kme = nz, kts = 1, kte = nz
-    real(wp), dimension(its:ite, kts:kte, jts:jte) :: qv, t, th, pii, p, w, dz, &
+    real(wp), dimension(ncells, kts:kte, ncells) :: qv, t, th, pii, p, w, dz, &
       qc, qr, qi, qs, qg, ni, nr, ng, qb
     real(wp), dimension(nz) :: klevs_in, qv_in, qc_in, qr_in, qi_in, qs_in, &
       qg_in, ni_in, nr_in, nc_in, nwfa_in, nifa_in, theta_in, ng_in, volg_in, &
@@ -149,6 +186,9 @@ module tests
     type(ty_tempo_cfgs) :: tempo_cfgs
     integer :: io1, io2, io3, io4, k, total_timesteps
     integer, parameter :: integration_time = 1200
+
+    ids = 1; ide = ncells; ims = 1; ime = ncells; its = 1; ite = ncells
+    jds = 1; jde = ncells; jms = 1; jme = ncells; jts = 1; jte = ncells
 
     write(dt_string, '(I7)') int(dt)
 
@@ -163,16 +203,16 @@ module tests
     end do
     close(io1)
 
-    qv(1,:,1) = qv_in
-    t(1,:,1) = theta_in * (pressure_in/100000.)**0.286
-    p(1,:,1) = pressure_in
-    dz(1,:,1) = dz_in
+    call fill_columns(qv, qv_in)
+    call fill_columns(t, theta_in * (pressure_in/100000.)**0.286)
+    call fill_columns(p, pressure_in)
+    call fill_columns(dz, dz_in)
     w = 0._wp
     qc = 0._wp
     qr = 0._wp
     nr = 0._wp
     qi = 0._wp
-    qs(1,:,1) = qs_in
+    call fill_columns(qs, qs_in)
     ni = 0._wp
     qg = 0._wp
     ng = 0._wp
@@ -193,7 +233,7 @@ module tests
                       kds=kds, kde=kde, kms=kms, kme=kme, kts=kts, kte=kte, &
                       t=t, p=p, w=w, dz=dz, qv=qv, th=th, pii=pii, &
                       qc=qc, qr=qr, qi=qi, qs=qs, qg=qg,  ni=ni, nr=nr, ng=ng, qb=qb, &
-                      tempo_diags=tempo_driver_diags)
+                      tempo_diags=tempo_driver_diags, stride=test_stride)
       precip_sum = precip_sum + tempo_driver_diags%snow_liquid_equiv_precip(1,1)
       write(io2,'(I7, 1E12.4)') int(itimestep*dt), precip_sum
 
@@ -220,10 +260,10 @@ module tests
     integer :: itimestep
     real(wp), intent(in) :: dt
     integer, parameter :: nz = 59
-    integer, parameter :: ids = 1, ide = 1, ims = 1, ime = 1, its = 1, ite = 1
-    integer, parameter :: jds = 1, jde = 1, jms = 1, jme = 1, jts = 1, jte = 1
+    integer :: ids, ide, ims, ime, its, ite
+    integer :: jds, jde, jms, jme, jts, jte
     integer, parameter :: kds = 1, kde = nz, kms = 1, kme = nz, kts = 1, kte = nz
-    real(wp), dimension(its:ite, kts:kte, jts:jte) :: qv, t, th, pii, p, w, dz, &
+    real(wp), dimension(ncells, kts:kte, ncells) :: qv, t, th, pii, p, w, dz, &
       qc, qr, qi, qs, qg, ni, nr, ng, qb, nc
     real(wp), dimension(nz) :: klevs_in, qv_in, qc_in, qr_in, qi_in, qs_in, &
       qg_in, ni_in, nr_in, nc_in, nwfa_in, nifa_in, theta_in, ng_in, volg_in, &
@@ -234,6 +274,9 @@ module tests
     type(ty_tempo_cfgs) :: tempo_cfgs
     integer :: io1, io2, io3, io4, k, total_timesteps
     integer, parameter :: integration_time = 1200
+
+    ids = 1; ide = ncells; ims = 1; ime = ncells; its = 1; ite = ncells
+    jds = 1; jde = ncells; jms = 1; jme = ncells; jts = 1; jte = ncells
 
     write(dt_string, '(I7)') int(dt)
 
@@ -248,18 +291,18 @@ module tests
     end do
     close(io1)
 
-    qv(1,:,1) = qv_in
-    t(1,:,1) = theta_in * (pressure_in/100000.)**0.286
-    p(1,:,1) = pressure_in
-    dz(1,:,1) = dz_in
-    w(1,:,1) = w_in
-    qc(1,:,1) = qc_in
-    nc(1,:,1) = nc_in
-    qr(1,:,1) = qr_in
-    nr(1,:,1) = nr_in
-    qi(1,:,1) =  qi_in
-    qs(1,:,1) = qs_in
-    ni(1,:,1) = ni_in
+    call fill_columns(qv, qv_in)
+    call fill_columns(t, theta_in * (pressure_in/100000.)**0.286)
+    call fill_columns(p, pressure_in)
+    call fill_columns(dz, dz_in)
+    call fill_columns(w, w_in)
+    call fill_columns(qc, qc_in)
+    call fill_columns(nc, nc_in)
+    call fill_columns(qr, qr_in)
+    call fill_columns(nr, nr_in)
+    call fill_columns(qi, qi_in)
+    call fill_columns(qs, qs_in)
+    call fill_columns(ni, ni_in)
     qg = 0._wp
     ng = 0._wp
     qb = 0._wp
@@ -276,7 +319,7 @@ module tests
                       kds=kds, kde=kde, kms=kms, kme=kme, kts=kts, kte=kte, &
                       t=t, p=p, w=w, dz=dz, qv=qv, th=th, pii=pii, &
                       qc=qc, nc=nc, qr=qr, qi=qi, qs=qs, qg=qg, ni=ni, nr=nr, &
-                      tempo_diags=tempo_driver_diags)
+                      tempo_diags=tempo_driver_diags, stride=test_stride)
 
       if (itimestep == 1) then
         open(newunit=io3, file="cloud_number_init.txt", status="new", action="write")
@@ -301,10 +344,10 @@ module tests
     integer :: itimestep
     real(wp), intent(in) :: dt
     integer, parameter :: nz = 59
-    integer, parameter :: ids = 1, ide = 1, ims = 1, ime = 1, its = 1, ite = 1
-    integer, parameter :: jds = 1, jde = 1, jms = 1, jme = 1, jts = 1, jte = 1
+    integer :: ids, ide, ims, ime, its, ite
+    integer :: jds, jde, jms, jme, jts, jte
     integer, parameter :: kds = 1, kde = nz, kms = 1, kme = nz, kts = 1, kte = nz
-    real(wp), dimension(its:ite, kts:kte, jts:jte) :: qv, t, th, pii, p, w, dz, &
+    real(wp), dimension(ncells, kts:kte, ncells) :: qv, t, th, pii, p, w, dz, &
       qc, qr, qi, qs, qg, ni, nr, ng, qb, nc
     real(wp), dimension(nz) :: klevs_in, qv_in, qc_in, qr_in, qi_in, qs_in, &
       qg_in, ni_in, nr_in, nc_in, nwfa_in, nifa_in, theta_in, ng_in, volg_in, &
@@ -315,6 +358,9 @@ module tests
     type(ty_tempo_cfgs) :: tempo_cfgs
     integer :: io1, io2, io3, io4, k, total_timesteps
     integer, parameter :: integration_time = 1200
+
+    ids = 1; ide = ncells; ims = 1; ime = ncells; its = 1; ite = ncells
+    jds = 1; jde = ncells; jms = 1; jme = ncells; jts = 1; jte = ncells
 
     write(dt_string, '(I7)') int(dt)
 
@@ -329,18 +375,18 @@ module tests
     end do
     close(io1)
 
-    qv(1,:,1) = qv_in
-    t(1,:,1) = theta_in * (pressure_in/100000.)**0.286
-    p(1,:,1) = pressure_in
-    dz(1,:,1) = dz_in
-    w(1,:,1) = w_in
-    qc(1,:,1) = qc_in
-    nc(1,:,1) = 0._wp
-    qr(1,:,1) = qr_in
-    nr(1,:,1) = nr_in
-    qi(1,:,1) =  qi_in
-    qs(1,:,1) = qs_in
-    ni(1,:,1) = ni_in
+    call fill_columns(qv, qv_in)
+    call fill_columns(t, theta_in * (pressure_in/100000.)**0.286)
+    call fill_columns(p, pressure_in)
+    call fill_columns(dz, dz_in)
+    call fill_columns(w, w_in)
+    call fill_columns(qc, qc_in)
+    nc = 0._wp
+    call fill_columns(qr, qr_in)
+    call fill_columns(nr, nr_in)
+    call fill_columns(qi, qi_in)
+    call fill_columns(qs, qs_in)
+    call fill_columns(ni, ni_in)
     qg = 0._wp
     ng = 0._wp
     qb = 0._wp
@@ -359,7 +405,7 @@ module tests
                       kds=kds, kde=kde, kms=kms, kme=kme, kts=kts, kte=kte, &
                       t=t, p=p, w=w, dz=dz, qv=qv, th=th, pii=pii, &
                       qc=qc, qr=qr, qi=qi, qs=qs, qg=qg, ni=ni, nr=nr, &
-                      tempo_diags=tempo_driver_diags)
+                      tempo_diags=tempo_driver_diags, stride=test_stride)
 
       if (itimestep == 1) then
         open(newunit=io3, file="cloud_number_constant_init.txt", status="new", action="write")
@@ -384,10 +430,10 @@ module tests
     integer :: itimestep
     real(wp), intent(in) :: dt
     integer, parameter :: nz = 59
-    integer, parameter :: ids = 1, ide = 1, ims = 1, ime = 1, its = 1, ite = 1
-    integer, parameter :: jds = 1, jde = 1, jms = 1, jme = 1, jts = 1, jte = 1
+    integer :: ids, ide, ims, ime, its, ite
+    integer :: jds, jde, jms, jme, jts, jte
     integer, parameter :: kds = 1, kde = nz, kms = 1, kme = nz, kts = 1, kte = nz
-    real(wp), dimension(its:ite, kts:kte, jts:jte) :: qv, t, th, pii, p, w, dz, &
+    real(wp), dimension(ncells, kts:kte, ncells) :: qv, t, th, pii, p, w, dz, &
       qc, qr, qi, qs, qg, ni, nr, ng, qb, nc
     real(wp), dimension(nz) :: klevs_in, qv_in, qc_in, qr_in, qi_in, qs_in, &
       qg_in, ni_in, nr_in, nc_in, nwfa_in, nifa_in, theta_in, ng_in, volg_in, &
@@ -398,6 +444,9 @@ module tests
     type(ty_tempo_cfgs) :: tempo_cfgs
     integer :: io1, io2, io3, io4, k, total_timesteps
     integer, parameter :: integration_time = 1200
+
+    ids = 1; ide = ncells; ims = 1; ime = ncells; its = 1; ite = ncells
+    jds = 1; jde = ncells; jms = 1; jme = ncells; jts = 1; jte = ncells
 
     write(dt_string, '(I7)') int(dt)
 
@@ -412,18 +461,18 @@ module tests
     end do
     close(io1)
 
-    qv(1,:,1) = qv_in
-    t(1,:,1) = theta_in * (pressure_in/100000.)**0.286
-    p(1,:,1) = pressure_in
-    dz(1,:,1) = dz_in
-    w(1,:,1) = w_in
-    qc(1,:,1) = qc_in
-    nc(1,:,1) = 0._wp
-    qr(1,:,1) = qr_in
-    nr(1,:,1) = nr_in
-    qi(1,:,1) =  qi_in
-    qs(1,:,1) = qs_in
-    ni(1,:,1) = ni_in
+    call fill_columns(qv, qv_in)
+    call fill_columns(t, theta_in * (pressure_in/100000.)**0.286)
+    call fill_columns(p, pressure_in)
+    call fill_columns(dz, dz_in)
+    call fill_columns(w, w_in)
+    call fill_columns(qc, qc_in)
+    nc = 0._wp
+    call fill_columns(qr, qr_in)
+    call fill_columns(nr, nr_in)
+    call fill_columns(qi, qi_in)
+    call fill_columns(qs, qs_in)
+    call fill_columns(ni, ni_in)
     qg = 0._wp
     ng = 0._wp
     qb = 0._wp
@@ -442,7 +491,7 @@ module tests
                       kds=kds, kde=kde, kms=kms, kme=kme, kts=kts, kte=kte, &
                       t=t, p=p, w=w, dz=dz, qv=qv, th=th, pii=pii, &
                       qc=qc, qr=qr, qi=qi, qs=qs, qg=qg, ni=ni, nr=nr, &
-                      tempo_diags=tempo_driver_diags)
+                      tempo_diags=tempo_driver_diags, stride=test_stride)
 
       if (itimestep == 1) then
         open(newunit=io3, file="cloud_number_ml_init.txt", status="new", action="write")
@@ -467,10 +516,10 @@ module tests
     integer :: itimestep
     real(wp), intent(in) :: dt
     integer, parameter :: nz = 59
-    integer, parameter :: ids = 1, ide = 1, ims = 1, ime = 1, its = 1, ite = 1
-    integer, parameter :: jds = 1, jde = 1, jms = 1, jme = 1, jts = 1, jte = 1
+    integer :: ids, ide, ims, ime, its, ite
+    integer :: jds, jde, jms, jme, jts, jte
     integer, parameter :: kds = 1, kde = nz, kms = 1, kme = nz, kts = 1, kte = nz
-    real(wp), dimension(its:ite, kts:kte, jts:jte) :: qv, t, th, pii, p, w, dz, &
+    real(wp), dimension(ncells, kts:kte, ncells) :: qv, t, th, pii, p, w, dz, &
       qc, qr, qi, qs, qg, ni, nr, ng, qb, nc, qc_bl, qcfrac_bl
     real(wp), dimension(nz) :: klevs_in, qv_in, qc_in, qr_in, qi_in, qs_in, &
       qg_in, ni_in, nr_in, nc_in, nwfa_in, nifa_in, theta_in, ng_in, volg_in, &
@@ -481,6 +530,9 @@ module tests
     type(ty_tempo_cfgs) :: tempo_cfgs
     integer :: io1, io2, io3, io4, k, total_timesteps
     integer, parameter :: integration_time = 1200
+
+    ids = 1; ide = ncells; ims = 1; ime = ncells; its = 1; ite = ncells
+    jds = 1; jde = ncells; jms = 1; jme = ncells; jts = 1; jte = ncells
 
     write(dt_string, '(I7)') int(dt)
 
@@ -495,21 +547,20 @@ module tests
     end do
     close(io1)
 
-    qv(1,:,1) = qv_in
-    t(1,:,1) = theta_in * (pressure_in/100000.)**0.286
-    p(1,:,1) = pressure_in
-    dz(1,:,1) = dz_in
-    w(1,:,1) = w_in
-    qc(1,:,1) = qc_in
-    nc(1,:,1) = nc_in
-    qr(1,:,1) = qr_in
-    nr(1,:,1) = nr_in
-    qi(1,:,1) =  qi_in
-    qs(1,:,1) = qs_in
-    ni(1,:,1) = ni_in
-
-    qc_bl(1,:,1) = 0._wp
-    qcfrac_bl(1,:,1) = 0._wp
+    call fill_columns(qv, qv_in)
+    call fill_columns(t, theta_in * (pressure_in/100000.)**0.286)
+    call fill_columns(p, pressure_in)
+    call fill_columns(dz, dz_in)
+    call fill_columns(w, w_in)
+    call fill_columns(qc, qc_in)
+    call fill_columns(nc, nc_in)
+    call fill_columns(qr, qr_in)
+    call fill_columns(nr, nr_in)
+    call fill_columns(qi, qi_in)
+    call fill_columns(qs, qs_in)
+    call fill_columns(ni, ni_in)
+    qc_bl = 0._wp
+    qcfrac_bl = 0._wp
     do k = 1, nz
       if (k < 20) then
         qc_bl(1,k,1) = qc_in(k+15)*0.2_wp
@@ -537,7 +588,7 @@ module tests
                       t=t, p=p, w=w, dz=dz, qv=qv, th=th, pii=pii, &
                       qc_bl=qc_bl, qcfrac_bl=qcfrac_bl, &
                       qc=qc, nc=nc, qr=qr, qi=qi, qs=qs, qg=qg, ni=ni, nr=nr, &
-                      tempo_diags=tempo_driver_diags)
+                      tempo_diags=tempo_driver_diags, stride=test_stride)
 
       if (itimestep == 1) then
         open(newunit=io3, file="cloud_re_init.txt", status="new", action="write")
@@ -592,10 +643,10 @@ module tests
     real(wp), intent(out), optional :: residual_ratio
     integer :: itimestep
     integer, parameter :: nz = 59
-    integer, parameter :: ids = 1, ide = 1, ims = 1, ime = 1, its = 1, ite = 1
-    integer, parameter :: jds = 1, jde = 1, jms = 1, jme = 1, jts = 1, jte = 1
+    integer :: ids, ide, ims, ime, its, ite
+    integer :: jds, jde, jms, jme, jts, jte
     integer, parameter :: kds = 1, kde = nz, kms = 1, kme = nz, kts = 1, kte = nz
-    real(wp), dimension(its:ite, kts:kte, jts:jte) :: qv, t, th, pii, p, w, dz, &
+    real(wp), dimension(ncells, kts:kte, ncells) :: qv, t, th, pii, p, w, dz, &
       qc, qr, qi, qs, qg, ni, nr, ng, qb, nc, nwfa, nifa
     real(wp), dimension(nz) :: klevs_in, qv_in, qc_in, qr_in, qi_in, qs_in, &
       qg_in, ni_in, nr_in, nc_in, nwfa_in, nifa_in, theta_in, ng_in, volg_in, &
@@ -613,6 +664,9 @@ module tests
     integer :: io1, io2, k, total_timesteps
     integer, parameter :: integration_time = 1200
     logical :: no_micro, aerosols, add_forcing
+
+    ids = 1; ide = ncells; ims = 1; ime = ncells; its = 1; ite = ncells
+    jds = 1; jde = ncells; jms = 1; jme = ncells; jts = 1; jte = ncells
 
     add_forcing = .false.
     if (present(forced)) add_forcing = forced
@@ -643,25 +697,23 @@ module tests
     close(io1)
 
     ! all hydrometeors present and all processes on
-    qv(1,:,1) = qv_in
-    t(1,:,1) = theta_in * (pressure_in/100000.)**0.286
-    p(1,:,1) = pressure_in
-    dz(1,:,1) = dz_in
-    w(1,:,1) = w_in
-    qc(1,:,1) = qc_in
-    nc(1,:,1) = nc_in
-    qr(1,:,1) = qr_in
-    nr(1,:,1) = nr_in
-    qi(1,:,1) = qi_in
-    ni(1,:,1) = ni_in
-    qs(1,:,1) = qs_in
-    qg(1,:,1) = qg_in
-    ng(1,:,1) = ng_in
-    qb(1,:,1) = volg_in * 1000. ! convert meters^3 -> liters
-    nwfa(1,:,1) = nwfa_in
-    nifa(1,:,1) = nifa_in
-
-    ! set configs
+    call fill_columns(qv, qv_in)
+    call fill_columns(t, theta_in * (pressure_in/100000.)**0.286)
+    call fill_columns(p, pressure_in)
+    call fill_columns(dz, dz_in)
+    call fill_columns(w, w_in)
+    call fill_columns(qc, qc_in)
+    call fill_columns(nc, nc_in)
+    call fill_columns(qr, qr_in)
+    call fill_columns(nr, nr_in)
+    call fill_columns(qi, qi_in)
+    call fill_columns(ni, ni_in)
+    call fill_columns(qs, qs_in)
+    call fill_columns(qg, qg_in)
+    call fill_columns(ng, ng_in)
+    call fill_columns(qb, volg_in * 1000.) ! convert meters^3 -> liters
+    call fill_columns(nwfa, nwfa_in)
+    call fill_columns(nifa, nifa_in) ! set configs
     tempo_cfgs%turn_off_micro_flag = no_micro
     tempo_cfgs%semi_sedi_flag = semi_sedi
 
@@ -700,7 +752,7 @@ module tests
                         kds=kds, kde=kde, kms=kms, kme=kme, kts=kts, kte=kte, &
                         t=t, p=p, w=w, dz=dz, qv=qv, th=th, pii=pii, &
                         qc=qc, nc=nc, qr=qr, qi=qi, qs=qs, qg=qg, ni=ni, nr=nr, ng=ng, qb=qb, &
-                        nwfa=nwfa, nifa=nifa, tempo_diags=tempo_driver_diags)
+                        nwfa=nwfa, nifa=nifa, tempo_diags=tempo_driver_diags, stride=test_stride)
       else
         call  tempo_run(tempo_cfgs=tempo_cfgs, itimestep=itimestep, dt=dt, &
                         ids=ids, ide=ide, ims=ims, ime=ime, its=its, ite=ite, &
@@ -708,7 +760,7 @@ module tests
                         kds=kds, kde=kde, kms=kms, kme=kme, kts=kts, kte=kte, &
                         t=t, p=p, w=w, dz=dz, qv=qv, th=th, pii=pii, &
                         qc=qc, nc=nc, qr=qr, qi=qi, qs=qs, qg=qg, ni=ni, nr=nr, ng=ng, qb=qb, &
-                        tempo_diags=tempo_driver_diags)
+                        tempo_diags=tempo_driver_diags, stride=test_stride)
       endif
 
       water_after = column_water(layer_mass, qv(1,:,1), qc(1,:,1), qr(1,:,1), &

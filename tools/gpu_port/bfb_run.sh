@@ -14,6 +14,7 @@
 #   TESTDRIVE_DIR     test-drive build directory containing libtest-drive.a
 #                     (optional; unit tests are skipped without it)
 #   FC                Fortran compiler (default: gfortran-12, else gfortran)
+#   RUN_TEMPO_TESTS_ARGS  options for run_tempo_tests, e.g. "-c 3 -s 1"
 #
 # The test sources print 4-8 significant digits. In a throwaway copy of the
 # tree, every E/ES edit descriptor in test/tests.F90 is widened to ES26.17E3,
@@ -85,7 +86,8 @@ fi
 
 cd rundir_tests
 for f in "$tables"/*; do ln -s "$f" .; done
-if ! ./run_tempo_tests > "$out_dir/run_tempo_tests.log" 2>&1; then
+# shellcheck disable=SC2086 # RUN_TEMPO_TESTS_ARGS is a list of options
+if ! ./run_tempo_tests ${RUN_TEMPO_TESTS_ARGS:-} > "$out_dir/run_tempo_tests.log" 2>&1; then
   echo "run_tempo_tests FAILED" | tee -a "$out_dir/INFO"
   status=1
 fi
