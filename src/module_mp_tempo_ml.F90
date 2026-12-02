@@ -81,6 +81,7 @@ module module_mp_tempo_ml
     nc_ml_b01 = [1.572826_wp]
 
   !! Module parameters referenced from !$acc routine (tempo_ml_predict_cloud_number); read-only device copies.
+  !$acc declare copyin(nc_ml_trans_mean, nc_ml_trans_var, nc_ml_w00, nc_ml_w01, nc_ml_b00, nc_ml_b01)
 
   contains
 
@@ -104,6 +105,7 @@ module module_mp_tempo_ml
 
   subroutine tempo_ml_predict_cloud_number(nz, qc, qr, qi, qs, pres, temp, w, &
     predicted_number)
+    !$acc routine seq
     !! predicts number concentration
     !! Explicit-shape dummies avoid the per-call section-descriptor upload that NVHPC
     !! emits for assumed-shape (dimension(:)) args inside acc routine seq.
@@ -172,6 +174,7 @@ module module_mp_tempo_ml
 
 
   subroutine standard_scaler_transform(mean, var, raw_data, transformed_data)
+  !$acc routine seq
     !! standard scaler transformer
   
     real(wp), dimension(:,:), intent(in) :: raw_data
@@ -186,6 +189,7 @@ module module_mp_tempo_ml
 
 
   subroutine relu_activation(input, output)
+  !$acc routine seq
    !! relu activation function
 
     real(wp), dimension(:,:), intent(in) :: input

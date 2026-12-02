@@ -48,10 +48,13 @@ module module_mp_tempo_aerosols
     real(wp) :: h_01, niccn3
 
     if (present(nwfa3d)) then
+      !$acc parallel default(present) copyin(dz3d, rho) copy(nwfa) copy(nwfa3d)
+      !$acc loop gang collapse(2) private(hgt, h_01, niccn3)
       column_j1b_p: do j = TEMPO_JTS, TEMPO_JTE
         column_i1b_p: do i = TEMPO_ITS, TEMPO_ITE
           if (tempo_first_main .and. sum(nwfa3d(:,i,j)) < eps) then
             hgt = 0._wp
+            !$acc loop seq
             do k = kts+1, kte
               hgt(k) = hgt(k-1) + dz3d(k,i,j)
             enddo
@@ -64,20 +67,26 @@ module module_mp_tempo_aerosols
             endif
             niccn3 = -1.0_wp*log(naccn1/naccn0)/h_01
             nwfa(kts,i,j) = naccn1+naccn0*exp(-((hgt(kts+1)-hgt(kts))/1000._wp)*niccn3)
+            !$acc loop vector
             do k = kts+1, kte
               nwfa(k,i,j) = naccn1+naccn0*exp(-((hgt(k)-hgt(kts))/1000._wp)*niccn3)
             enddo
             ! return the initialized aerosols to the host state
+            !$acc loop vector
             do k = kts, kte
               nwfa3d(k,i,j) = max(nwfa_default, min(aero_max, nwfa(k,i,j) / rho(k,i,j)))
             enddo
           endif
         enddo column_i1b_p
       enddo column_j1b_p
+      !$acc end parallel
     else
+      !$acc parallel default(present) copyin(dz3d) copy(nwfa)
+      !$acc loop gang collapse(2) private(hgt, h_01, niccn3)
       column_j1b: do j = TEMPO_JTS, TEMPO_JTE
         column_i1b: do i = TEMPO_ITS, TEMPO_ITE
           hgt = 0._wp
+          !$acc loop seq
           do k = kts+1, kte
             hgt(k) = hgt(k-1) + dz3d(k,i,j)
           enddo
@@ -90,11 +99,13 @@ module module_mp_tempo_aerosols
           endif
           niccn3 = -1.0_wp*log(naccn1/naccn0)/h_01
           nwfa(kts,i,j) = naccn1+naccn0*exp(-((hgt(kts+1)-hgt(kts))/1000._wp)*niccn3)
+          !$acc loop vector
           do k = kts+1, kte
             nwfa(k,i,j) = naccn1+naccn0*exp(-((hgt(k)-hgt(kts))/1000._wp)*niccn3)
           enddo
         enddo column_i1b
       enddo column_j1b
+      !$acc end parallel
     endif
   end subroutine init_water_friendly_aerosols
 
@@ -115,10 +126,13 @@ module module_mp_tempo_aerosols
     real(wp) :: h_01, niin3
 
     if (present(nifa3d)) then
+      !$acc parallel default(present) copyin(dz3d, rho) copy(nifa) copy(nifa3d)
+      !$acc loop gang collapse(2) private(hgt, h_01, niin3)
       column_j1b2_p: do j = TEMPO_JTS, TEMPO_JTE
         column_i1b2_p: do i = TEMPO_ITS, TEMPO_ITE
           if (tempo_first_main .and. sum(nifa3d(:,i,j)) < eps) then
             hgt = 0._wp
+            !$acc loop seq
             do k = kts+1, kte
               hgt(k) = hgt(k-1) + dz3d(k,i,j)
             enddo
@@ -131,20 +145,26 @@ module module_mp_tempo_aerosols
             endif
             niin3 = -1.0_wp*log(nain1/nain0)/h_01
             nifa(kts,i,j) = nain1+nain0*exp(-((hgt(kts+1)-hgt(kts))/1000._wp)*niin3)
+            !$acc loop vector
             do k = kts+1, kte
               nifa(k,i,j) = nain1+nain0*exp(-((hgt(k)-hgt(kts))/1000._wp)*niin3)
             enddo
             ! return the initialized aerosols to the host state
+            !$acc loop vector
             do k = kts, kte
               nifa3d(k,i,j) = max(nifa_default, min(aero_max, nifa(k,i,j) / rho(k,i,j)))
             enddo
           endif
         enddo column_i1b2_p
       enddo column_j1b2_p
+      !$acc end parallel
     else
+      !$acc parallel default(present) copyin(dz3d) copy(nifa)
+      !$acc loop gang collapse(2) private(hgt, h_01, niin3)
       column_j1b2: do j = TEMPO_JTS, TEMPO_JTE
         column_i1b2: do i = TEMPO_ITS, TEMPO_ITE
           hgt = 0._wp
+          !$acc loop seq
           do k = kts+1, kte
             hgt(k) = hgt(k-1) + dz3d(k,i,j)
           enddo
@@ -157,16 +177,19 @@ module module_mp_tempo_aerosols
           endif
           niin3 = -1.0_wp*log(nain1/nain0)/h_01
           nifa(kts,i,j) = nain1+nain0*exp(-((hgt(kts+1)-hgt(kts))/1000._wp)*niin3)
+          !$acc loop vector
           do k = kts+1, kte
             nifa(k,i,j) = nain1+nain0*exp(-((hgt(k)-hgt(kts))/1000._wp)*niin3)
           enddo
         enddo column_i1b2
       enddo column_j1b2
+      !$acc end parallel
     endif
   end subroutine init_ice_friendly_aerosols
 
 
   function aerosol_collection_efficiency(d, da, visc, rhoa, temp, species) result(eff_a)
+  !$acc routine seq
     !! computes aerosol collection efficiency for precipitation scavenging
     !! from [Wang et al. (2010)](https://doi.org/10.5194/acp-10-5685-2010)
     use module_mp_tempo_params, only : rho_w, rho_s, av_s, bv_s, &

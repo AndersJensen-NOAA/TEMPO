@@ -295,6 +295,35 @@ module module_mp_tempo_main
     integer, intent(in) :: kts, kte, its, ite, jts, jte
     if (tend_tile_module_allocated) return
     call ty_tend_allocate_tile(tend_tile_module, kts, kte, its, ite, jts, jte)
+    !$acc enter data copyin(tend_tile_module)
+    !$acc enter data create(tend_tile_module%prr_wau, tend_tile_module%pnr_wau, tend_tile_module%pnc_wau, &
+    !$acc                   tend_tile_module%prr_rcw, tend_tile_module%pnc_rcw, tend_tile_module%pnr_rcr, &
+    !$acc                   tend_tile_module%prs_scw, tend_tile_module%pnc_scw, tend_tile_module%png_scw, &
+    !$acc                   tend_tile_module%pbg_scw, tend_tile_module%prg_gcw, tend_tile_module%pnc_gcw, &
+    !$acc                   tend_tile_module%pbg_gcw, tend_tile_module%pri_ihm, tend_tile_module%pni_ihm, &
+    !$acc                   tend_tile_module%prs_ihm, tend_tile_module%prg_ihm, tend_tile_module%prg_scw, &
+    !$acc                   tend_tile_module%prr_rcs, tend_tile_module%pnr_rcs, tend_tile_module%prg_rcs, &
+    !$acc                   tend_tile_module%png_rcs, tend_tile_module%prs_rcs, tend_tile_module%pbg_rcs, &
+    !$acc                   tend_tile_module%prr_rcg, tend_tile_module%pnr_rcg, tend_tile_module%prg_rcg, &
+    !$acc                   tend_tile_module%png_rcg, tend_tile_module%pbg_rcg, &
+    !$acc                   tend_tile_module%pri_inu, tend_tile_module%pni_inu, tend_tile_module%pri_iha, &
+    !$acc                   tend_tile_module%pni_iha, tend_tile_module%pri_wfz, tend_tile_module%pni_wfz, &
+    !$acc                   tend_tile_module%prg_rfz, tend_tile_module%png_rfz, tend_tile_module%pnr_rfz, &
+    !$acc                   tend_tile_module%pri_rfz, tend_tile_module%pni_rfz, tend_tile_module%pbg_rfz, &
+    !$acc                   tend_tile_module%prs_sde, tend_tile_module%pri_ide, tend_tile_module%pni_ide, &
+    !$acc                   tend_tile_module%prs_ide, tend_tile_module%prg_gde, tend_tile_module%png_gde, &
+    !$acc                   tend_tile_module%pni_iau, tend_tile_module%prs_iau, &
+    !$acc                   tend_tile_module%prr_sml, tend_tile_module%prr_gml, tend_tile_module%pbg_sml, &
+    !$acc                   tend_tile_module%pbg_gml, tend_tile_module%pnr_sml, tend_tile_module%pnr_gml, &
+    !$acc                   tend_tile_module%prr_rci, tend_tile_module%pnr_rci, tend_tile_module%pri_rci, &
+    !$acc                   tend_tile_module%pni_rci, tend_tile_module%prg_rci, tend_tile_module%png_rci, &
+    !$acc                   tend_tile_module%pbg_rci, tend_tile_module%pni_sci, tend_tile_module%prs_sci, &
+    !$acc                   tend_tile_module%prw_vcd, tend_tile_module%pnc_wcd, tend_tile_module%prv_rev, &
+    !$acc                   tend_tile_module%pnr_rev, tend_tile_module%pna_rca, tend_tile_module%pna_sca, &
+    !$acc                   tend_tile_module%pna_gca, tend_tile_module%pnd_rcd, tend_tile_module%pnd_scd, &
+    !$acc                   tend_tile_module%pnd_gcd, &
+    !$acc                   tend_tile_module%prr_hml, tend_tile_module%pnr_hml, tend_tile_module%prh_hcw, tend_tile_module%pnc_hcw, &
+    !$acc                   tend_tile_module%prh_rch, tend_tile_module%prr_rch, tend_tile_module%pnr_rch, tend_tile_module%prh_hde)
     tend_tile_module_allocated = .true.
   end subroutine tempo_tend_init
 
@@ -302,6 +331,35 @@ module module_mp_tempo_main
     !! Release the device images and host-side allocations of the module-level tendency workspace.
     !! Call once from the host driver after the timestep loop. Safe to call when not allocated (no-op).
     if (.not. tend_tile_module_allocated) return
+    !$acc exit data delete(tend_tile_module%prr_wau, tend_tile_module%pnr_wau, tend_tile_module%pnc_wau, &
+    !$acc                  tend_tile_module%prr_rcw, tend_tile_module%pnc_rcw, tend_tile_module%pnr_rcr, &
+    !$acc                  tend_tile_module%prs_scw, tend_tile_module%pnc_scw, tend_tile_module%png_scw, &
+    !$acc                  tend_tile_module%pbg_scw, tend_tile_module%prg_gcw, tend_tile_module%pnc_gcw, &
+    !$acc                  tend_tile_module%pbg_gcw, tend_tile_module%pri_ihm, tend_tile_module%pni_ihm, &
+    !$acc                  tend_tile_module%prs_ihm, tend_tile_module%prg_ihm, tend_tile_module%prg_scw, &
+    !$acc                  tend_tile_module%prr_rcs, tend_tile_module%pnr_rcs, tend_tile_module%prg_rcs, &
+    !$acc                  tend_tile_module%png_rcs, tend_tile_module%prs_rcs, tend_tile_module%pbg_rcs, &
+    !$acc                  tend_tile_module%prr_rcg, tend_tile_module%pnr_rcg, tend_tile_module%prg_rcg, &
+    !$acc                  tend_tile_module%png_rcg, tend_tile_module%pbg_rcg, &
+    !$acc                  tend_tile_module%pri_inu, tend_tile_module%pni_inu, tend_tile_module%pri_iha, &
+    !$acc                  tend_tile_module%pni_iha, tend_tile_module%pri_wfz, tend_tile_module%pni_wfz, &
+    !$acc                  tend_tile_module%prg_rfz, tend_tile_module%png_rfz, tend_tile_module%pnr_rfz, &
+    !$acc                  tend_tile_module%pri_rfz, tend_tile_module%pni_rfz, tend_tile_module%pbg_rfz, &
+    !$acc                  tend_tile_module%prs_sde, tend_tile_module%pri_ide, tend_tile_module%pni_ide, &
+    !$acc                  tend_tile_module%prs_ide, tend_tile_module%prg_gde, tend_tile_module%png_gde, &
+    !$acc                  tend_tile_module%pni_iau, tend_tile_module%prs_iau, &
+    !$acc                  tend_tile_module%prr_sml, tend_tile_module%prr_gml, tend_tile_module%pbg_sml, &
+    !$acc                  tend_tile_module%pbg_gml, tend_tile_module%pnr_sml, tend_tile_module%pnr_gml, &
+    !$acc                  tend_tile_module%prr_rci, tend_tile_module%pnr_rci, tend_tile_module%pri_rci, &
+    !$acc                  tend_tile_module%pni_rci, tend_tile_module%prg_rci, tend_tile_module%png_rci, &
+    !$acc                  tend_tile_module%pbg_rci, tend_tile_module%pni_sci, tend_tile_module%prs_sci, &
+    !$acc                  tend_tile_module%prw_vcd, tend_tile_module%pnc_wcd, tend_tile_module%prv_rev, &
+    !$acc                  tend_tile_module%pnr_rev, tend_tile_module%pna_rca, tend_tile_module%pna_sca, &
+    !$acc                  tend_tile_module%pna_gca, tend_tile_module%pnd_rcd, tend_tile_module%pnd_scd, &
+    !$acc                  tend_tile_module%pnd_gcd, &
+    !$acc                  tend_tile_module%prr_hml, tend_tile_module%pnr_hml, tend_tile_module%prh_hcw, tend_tile_module%pnc_hcw, &
+    !$acc                  tend_tile_module%prh_rch, tend_tile_module%prr_rch, tend_tile_module%pnr_rch, tend_tile_module%prh_hde)
+    !$acc exit data delete(tend_tile_module)
     call ty_tend_deallocate_tile(tend_tile_module)
     tend_tile_module_allocated = .false.
   end subroutine tempo_tend_finalize
@@ -325,6 +383,8 @@ module module_mp_tempo_main
     if (present(jts_in)) jts = jts_in
     if (present(jte_in)) jte = jte_in
 
+    !$acc parallel
+    !$acc loop independent collapse(3)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         do k = kts, kte
@@ -413,6 +473,7 @@ module module_mp_tempo_main
         enddo
       enddo
     enddo
+    !$acc end parallel
   end subroutine ty_tend_zero_column
 
   subroutine tempo_main(tempo_cfgs, is_first_step, land2d, &
@@ -528,6 +589,7 @@ module module_mp_tempo_main
     if (.not. present(nc3d)) then
       if (.not. allocated(ncsave)) then
         allocate(ncsave(kts:kte, TEMPO_ITS:TEMPO_ITE, TEMPO_JTS:TEMPO_JTE), source=0._wp)
+        !$acc enter data create(ncsave)
       endif
     endif
 
@@ -538,19 +600,40 @@ module module_mp_tempo_main
     !! Closes immediately before !$acc exit data delete(tend%*) at the bottom of tempo_main so the
     !! device images outlive the last kernel touching them. (Optional argument scalars
     !! qb3d/nc3d/etc. enter the device via tempo_run's outer enter-data block when present.)
+    !$acc data create(tten, qvten, qcten, qiten, qrten, qsten, qgten, qbten, niten, nrten, &
+    !$acc             ncten, ngten, qhten, nwfaten, nifaten, &
+    !$acc             l_qc, l_qi, l_qr, l_qs, l_qg, l_qh, idx_bg, &
+    !$acc             temp, pres, qv, &
+    !$acc             rho, rhof, rhof2, rhon, &
+    !$acc             qvs, qvsi, delqvs, &
+    !$acc             satw, sati, ssatw, ssati, &
+    !$acc             diffu, visco, vsc2, tcond, lvap, ocp, lvt2, &
+    !$acc             rc, ri, rr, rs, rg, rb, rh, qh3d, &
+    !$acc             ni, nr, nc, ng, nh, nwfa, nifa, &
+    !$acc             ilamc, ilami, ilamr, ilamg, ilamh, &
+    !$acc             mvd_r, mvd_c, mvd_g, &
+    !$acc             smob, smo2, smo1, smo0, smoc, smoe, smof, smog, ns, smoz, &
+    !$acc             xrx, xnx, &
+    !$acc             vtrr, vtnr, vtrs, vtri, vtni, vtrg, vtng, vtrc, vtnc, vtrh, vtboost, hail_fraction, &
+    !$acc             substeps_sedi, ktop_sedi, semi_sedi_factor, &
+    !$acc             column_mp_active, column_supersaturated, qr_col_any, qg_col_any, qs_col_any, qi_col_any, qc_col_any, &
+    !$acc             qh_col_any, col_mask)
 
     !! column_j1*, j2*, j3*: multiple full-tile (j,i) passes per stage; order matches former single nest.
 
     !!! Tile init (column_j1a): five OpenACC loop nests — supersat flags, zero tendencies/snow work,
     !!! zero fallspeed workspace, zero precip diagnostics, thermodynamic init from host 3d state.
     call nvtx_range_push('column_j1a_tile_init')
+    !$acc parallel
 
+    !$acc loop gang vector collapse(2)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         column_supersaturated(i,j) = .false.
       enddo
     enddo
 
+    !$acc loop gang vector collapse(3)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         do k = 1, nz
@@ -584,6 +667,7 @@ module module_mp_tempo_main
       enddo
     enddo
 
+    !$acc loop gang vector collapse(3)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         do k = 1, nz+1
@@ -601,6 +685,7 @@ module module_mp_tempo_main
       enddo
     enddo
 
+    !$acc loop gang vector collapse(2)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         tempo_main_diags%rain_precip(i,j) = 0._wp
@@ -613,6 +698,7 @@ module module_mp_tempo_main
       enddo
     enddo
 
+    !$acc loop gang vector collapse(3)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         do k = 1, nz
@@ -624,6 +710,7 @@ module module_mp_tempo_main
       enddo
     enddo
 
+    !$acc end parallel
     call nvtx_range_pop()
 
     call nvtx_range_push('column_j1b_nwfa')
@@ -651,6 +738,8 @@ module module_mp_tempo_main
     call nvtx_range_pop()
 
     call nvtx_range_push('snow_moments_column_j1c4')
+    !$acc parallel
+    !$acc loop gang vector collapse(3) private(tc0)
     column_j1c4: do j = TEMPO_JTS, TEMPO_JTE
       column_i1c4: do i = TEMPO_ITS, TEMPO_ITE
         ! snow moments
@@ -665,9 +754,12 @@ module module_mp_tempo_main
         enddo
       enddo column_i1c4
     enddo column_j1c4
+    !$acc end parallel
     call nvtx_range_pop()
 
     call nvtx_range_push('get_cloud_number_column_j1d')
+    !$acc parallel
+    !$acc loop gang collapse(2)
     column_j1d: do j = TEMPO_JTS, TEMPO_JTE
       column_i1d: do i = TEMPO_ITS, TEMPO_ITE
         ! set one-moment cloud number concentration
@@ -690,6 +782,7 @@ module module_mp_tempo_main
         endif
       enddo column_i1d
     enddo column_j1d
+    !$acc end parallel
     call nvtx_range_pop()
 
     if (present(nc3d)) then
@@ -705,6 +798,8 @@ module module_mp_tempo_main
     endif
 
     call nvtx_range_push('graupel_init_column_j1e')
+    !$acc parallel
+    !$acc loop gang collapse(2)
     column_j1e: do j = TEMPO_JTS, TEMPO_JTE
       column_i1e: do i = TEMPO_ITS, TEMPO_ITE
         ! init ng and qb
@@ -717,6 +812,7 @@ module module_mp_tempo_main
         endif 
       enddo column_i1e
     enddo column_j1e
+    !$acc end parallel
     call nvtx_range_pop()
 
     if (present(ng3d) .and. present(qb3d)) then
@@ -737,6 +833,8 @@ module module_mp_tempo_main
     call nvtx_range_pop()
 
     !! hail: zero hail arrays and disable hail by default, then optionally compute
+    !$acc parallel
+    !$acc loop gang vector collapse(3)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         do k = 1, nz
@@ -746,6 +844,7 @@ module module_mp_tempo_main
         enddo
       enddo
     enddo
+    !$acc end parallel
 
     if (tempo_cfgs%hailhyperaware_flag) then
       call nvtx_range_push('compute_hail_fraction')
@@ -759,6 +858,8 @@ module module_mp_tempo_main
     call nvtx_range_pop()
 
     !! remove the hail mass (and number, volume) from graupel
+    !$acc parallel
+    !$acc loop gang vector collapse(3)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         do k = 1, nz
@@ -775,16 +876,21 @@ module module_mp_tempo_main
         enddo
       enddo
     enddo
+    !$acc end parallel
 
     !! if hail is split from graupel, rerun graupel checks (columns with hail only)
+    !$acc parallel
+    !$acc loop gang vector collapse(2)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         qh_col_any(i,j) = .false.
+        !$acc loop seq
         do k = kts, kte
           if (l_qh(k,i,j)) qh_col_any(i,j) = .true.
         enddo
       enddo
     enddo
+    !$acc end parallel
     if (present(ng3d) .and. present(qb3d)) then
       call graupel_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qg, qg3d, rg, ng, rb, idx_bg, qgten, ngten, qbten, &
         ilamg, mvd_g, ng3d=ng3d, qb3d=qb3d, col_mask=qh_col_any)
@@ -794,6 +900,8 @@ module module_mp_tempo_main
     endif
 
     !! column_j1f: re-zero tendencies after initial checks (pure k-inner work)
+    !$acc parallel
+    !$acc loop gang vector collapse(3)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         do k = 1, nz
@@ -811,13 +919,17 @@ module module_mp_tempo_main
         enddo
       enddo
     enddo
+    !$acc end parallel
 
 
 
     !! column_j1f4: hydrometeor mask OR supersaturation (same as any(l_q*) per category over k)
+    !$acc parallel
+    !$acc loop gang vector collapse(2) private(mp_active_any_k)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         mp_active_any_k = .false.
+        !$acc loop seq
         do k = kts, kte
           mp_active_any_k = mp_active_any_k .or. l_qc(k,i,j) .or. l_qr(k,i,j) .or. l_qi(k,i,j) &
             .or. l_qs(k,i,j) .or. l_qg(k,i,j) .or. l_qh(k,i,j)
@@ -825,6 +937,7 @@ module module_mp_tempo_main
         column_mp_active(i,j) = mp_active_any_k .or. column_supersaturated(i,j)
       enddo
     enddo
+    !$acc end parallel
 
     !! column_j2*: full-tile passes over active columns only (same order as former single nest).
 
@@ -872,6 +985,8 @@ module module_mp_tempo_main
     call nvtx_range_pop()
 
     !! column_j2b2: update state after tendencies (masked columns)
+    !$acc parallel
+    !$acc loop gang vector collapse(3) private(tempc)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         do k = 1, nz
@@ -888,6 +1003,7 @@ module module_mp_tempo_main
         enddo
       enddo
     enddo
+    !$acc end parallel
 
     call nvtx_range_push('aerosol_check_and_update')
     call aerosol_check_and_update(dt, kts, kte, its, ite, jts, jte, rho, nwfa, nifa, nwfaten, nifaten, &
@@ -921,10 +1037,13 @@ module module_mp_tempo_main
     call nvtx_range_pop()
 
     call nvtx_range_push('snow_moments_column_j2c5')
+    !$acc parallel
+    !$acc loop gang collapse(2) 
     column_j2c5: do j = TEMPO_JTS, TEMPO_JTE
       column_i2c5: do i = TEMPO_ITS, TEMPO_ITE
         if (column_mp_active(i,j)) then
           ! snow moments
+          !$acc loop vector private(tc0)
           do k = 1, nz
             smo0(k,i,j) = 0._dp
             smo1(k,i,j) = 0._dp
@@ -945,6 +1064,7 @@ module module_mp_tempo_main
         endif
       enddo column_i2c5
     enddo column_j2c5
+    !$acc end parallel
     call nvtx_range_pop()
 
     if (present(ng3d) .and. present(qb3d)) then
@@ -960,6 +1080,8 @@ module module_mp_tempo_main
     endif
 
     !! hail check and update on a work copy (qh3d unchanged)
+    !$acc parallel
+    !$acc loop gang vector collapse(3)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         do k = 1, nz
@@ -969,6 +1091,7 @@ module module_mp_tempo_main
         enddo
       enddo
     enddo
+    !$acc end parallel
     call nvtx_range_push('hail_check_and_update')
     call hail_check_and_update(kts, kte, its, ite, jts, jte, rho, l_qh, xrx, rh, nh, qhten, ilamh, dt, odt, &
       column_mp_active=column_mp_active)
@@ -990,6 +1113,8 @@ module module_mp_tempo_main
     endif
 
     !! column_j2e2: accumulate condensation tendencies (masked + flags)
+    !$acc parallel
+    !$acc loop gang vector collapse(3)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         do k = 1, nz
@@ -1003,6 +1128,7 @@ module module_mp_tempo_main
         enddo
       enddo
     enddo
+    !$acc end parallel
 
     if (.not. tempo_cfgs%turn_off_micro_flag .and. tempo_cfgs%cloud_condensation_flag) then
       if (present(nc3d)) then
@@ -1019,6 +1145,8 @@ module module_mp_tempo_main
     endif
 
     !! column_j2e4: apply condensation tendencies to qv, T, rho (masked + flags)
+    !$acc parallel
+    !$acc loop gang vector collapse(3)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         do k = 1, nz
@@ -1030,6 +1158,7 @@ module module_mp_tempo_main
         enddo
       enddo
     enddo
+    !$acc end parallel
 
     if (.not. tempo_cfgs%turn_off_micro_flag .and. tempo_cfgs%cloud_condensation_flag) then
       call nvtx_range_push('thermo_vars')
@@ -1047,6 +1176,8 @@ module module_mp_tempo_main
     endif
 
     !! column_j2f2: rain evaporation tendency increments (masked + turn_off_micro)
+    !$acc parallel
+    !$acc loop gang vector collapse(3)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         do k = 1, nz
@@ -1060,6 +1191,7 @@ module module_mp_tempo_main
         enddo
       enddo
     enddo
+    !$acc end parallel
 
     if (.not. tempo_cfgs%turn_off_micro_flag) then
       call nvtx_range_push('rain_check_and_update')
@@ -1069,6 +1201,8 @@ module module_mp_tempo_main
     endif
 
     !! column_j2f4: apply rain-evap tendencies to qv, T, rho (masked + turn_off_micro)
+    !$acc parallel
+    !$acc loop gang vector collapse(3)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         do k = 1, nz
@@ -1080,6 +1214,7 @@ module module_mp_tempo_main
         enddo
       enddo
     enddo
+    !$acc end parallel
 
     if (.not. tempo_cfgs%turn_off_micro_flag) then
       call nvtx_range_push('thermo_vars')
@@ -1092,6 +1227,8 @@ module module_mp_tempo_main
     !! column_j3*: full-tile passes over active columns (sedimentation, final update, diagnostics).
 
     !! column_j3a2_init: rain sedimentation control defaults (active columns)
+    !$acc parallel
+    !$acc loop gang vector collapse(2)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         if (column_mp_active(i,j)) then
@@ -1101,6 +1238,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
 
     !! preliminary rain fallspeed (sets substeps_sedi, ktop_sedi) before semi-Lagrangian / Eulerian sedimentation
     call nvtx_range_push('rain_fallspeed')
@@ -1109,19 +1247,25 @@ module module_mp_tempo_main
     call nvtx_range_pop()
 
     !! column_j3a2_qr: per-column rain presence before sedimentation (OpenACC; avoids any() on device)
+    !$acc parallel
+    !$acc loop gang vector collapse(2)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         qr_col_any(i,j) = .false.
         if (column_mp_active(i,j)) then
+          !$acc loop seq
           do k = kts, kte
             if (l_qr(k,i,j)) qr_col_any(i,j) = .true.
           enddo
         endif
       enddo
     enddo
+    !$acc end parallel
 
     !! column_j3a2_substeps: semi-Lagrangian rain sedimentation substep count (active columns with rain)
     if (tempo_cfgs%semi_sedi_flag) then
+      !$acc parallel
+      !$acc loop gang vector collapse(2)
       do j = TEMPO_JTS, TEMPO_JTE
         do i = TEMPO_ITS, TEMPO_ITE
           if (column_mp_active(i,j) .and. qr_col_any(i,j)) then
@@ -1129,10 +1273,13 @@ module module_mp_tempo_main
           endif
         enddo
       enddo
+      !$acc end parallel
     endif
 
     !! column_j3a2_substeps_max: tile max rain sedimentation substeps (active columns with rain)
     substeps_sedi_max = 1
+    !$acc parallel
+    !$acc loop gang vector collapse(2) reduction(max:substeps_sedi_max)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         if (column_mp_active(i,j) .and. qr_col_any(i,j)) then
@@ -1140,6 +1287,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
 
     !! column_j3a2: rain sedimentation substeps (OpenACC: n outer; one (j,i) pass per routine)
     call nvtx_range_push('column_j3a2_rain_sedimentation')
@@ -1155,6 +1303,8 @@ module module_mp_tempo_main
           column_mp_active, qr_col_any, n)
 
         !! column_j3a2_vt: zero rain fallspeed workspace between substeps
+        !$acc parallel
+        !$acc loop gang collapse(2) private(k)
         do j = TEMPO_JTS, TEMPO_JTE
           do i = TEMPO_ITS, TEMPO_ITE
             if (column_mp_active(i,j) .and. qr_col_any(i,j) .and. n <= substeps_sedi(i,j)) then
@@ -1165,6 +1315,7 @@ module module_mp_tempo_main
             endif
           enddo
         enddo
+        !$acc end parallel
 
         !! column_j3a2_check: rain check and update between substeps
         call rain_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qr, qr3d, nr3d, rr, nr, qrten, nrten, ilamr, mvd_r, &
@@ -1193,6 +1344,8 @@ module module_mp_tempo_main
     call nvtx_range_pop()
 
     !! column_j3b2_init: graupel sedimentation control defaults (active columns)
+    !$acc parallel
+    !$acc loop gang vector collapse(2)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         if (column_mp_active(i,j)) then
@@ -1202,6 +1355,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
 
     !! preliminary graupel fallspeed (sets substeps_sedi, ktop_sedi) before semi-Lagrangian / Eulerian sedimentation
     if (present(qb3d)) then
@@ -1217,19 +1371,25 @@ module module_mp_tempo_main
     endif
 
     !! column_j3b2_qg: per-column graupel presence before sedimentation (OpenACC; avoids any() on device)
+    !$acc parallel
+    !$acc loop gang vector collapse(2)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         qg_col_any(i,j) = .false.
         if (column_mp_active(i,j)) then
+          !$acc loop seq
           do k = kts, kte
             if (l_qg(k,i,j)) qg_col_any(i,j) = .true.
           enddo
         endif
       enddo
     enddo
+    !$acc end parallel
 
     !! column_j3b2_substeps: semi-Lagrangian graupel sedimentation substep count (active columns with graupel)
     if (tempo_cfgs%semi_sedi_flag) then
+      !$acc parallel
+      !$acc loop gang vector collapse(2)
       do j = TEMPO_JTS, TEMPO_JTE
         do i = TEMPO_ITS, TEMPO_ITE
           if (column_mp_active(i,j) .and. qg_col_any(i,j)) then
@@ -1237,10 +1397,13 @@ module module_mp_tempo_main
           endif
         enddo
       enddo
+      !$acc end parallel
     endif
 
     !! column_j3b2_substeps_max: tile max graupel sedimentation substeps (active columns with graupel)
     substeps_sedi_max = 1
+    !$acc parallel
+    !$acc loop gang vector collapse(2) reduction(max:substeps_sedi_max)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         if (column_mp_active(i,j) .and. qg_col_any(i,j)) then
@@ -1248,6 +1411,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
 
     !! column_j3b2: graupel sedimentation substeps (OpenACC: n outer; one (j,i) pass per routine)
     call nvtx_range_push('column_j3b2_graupel_sedimentation')
@@ -1267,6 +1431,8 @@ module module_mp_tempo_main
           meters3_to_liters*r1/rho_g(nrhg), dt, odt, column_mp_active, qg_col_any, n)
 
         !! column_j3b2_vt: zero graupel fallspeed workspace between substeps
+        !$acc parallel
+        !$acc loop gang collapse(2) private(k)
         do j = TEMPO_JTS, TEMPO_JTE
           do i = TEMPO_ITS, TEMPO_ITE
             if (column_mp_active(i,j) .and. qg_col_any(i,j) .and. n <= substeps_sedi(i,j)) then
@@ -1277,6 +1443,7 @@ module module_mp_tempo_main
             endif
           enddo
         enddo
+        !$acc end parallel
 
         !! column_j3b2_check: graupel check and update between substeps
         if (present(ng3d) .and. present(qb3d)) then
@@ -1319,6 +1486,8 @@ module module_mp_tempo_main
     call nvtx_range_pop()
 
     !! hail sedimentation (diagnostic hail split from graupel)
+    !$acc parallel
+    !$acc loop gang vector collapse(2)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         if (column_mp_active(i,j)) then
@@ -1328,24 +1497,31 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
 
     call nvtx_range_push('hail_fallspeed')
     call hail_fallspeed(kts, kte, its, ite, jts, jte, dt, rhof, rho, visco, l_qh, rh, ilamh, dz3d, vtrh, &
       substeps_sedi, ktop_sedi, column_mp_active, l_qh_flag=.true.)
     call nvtx_range_pop()
 
+    !$acc parallel
+    !$acc loop gang vector collapse(2)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         qh_col_any(i,j) = .false.
         if (column_mp_active(i,j)) then
+          !$acc loop seq
           do k = kts, kte
             if (l_qh(k,i,j)) qh_col_any(i,j) = .true.
           enddo
         endif
       enddo
     enddo
+    !$acc end parallel
 
     if (tempo_cfgs%semi_sedi_flag) then
+      !$acc parallel
+      !$acc loop gang vector collapse(2)
       do j = TEMPO_JTS, TEMPO_JTE
         do i = TEMPO_ITS, TEMPO_ITE
           if (column_mp_active(i,j) .and. qh_col_any(i,j)) then
@@ -1353,9 +1529,12 @@ module module_mp_tempo_main
           endif
         enddo
       enddo
+      !$acc end parallel
     endif
 
     substeps_sedi_max = 1
+    !$acc parallel
+    !$acc loop gang vector collapse(2) reduction(max:substeps_sedi_max)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         if (column_mp_active(i,j) .and. qh_col_any(i,j)) then
@@ -1363,6 +1542,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
 
     call nvtx_range_push('hail_sedimentation')
     if (tempo_cfgs%semi_sedi_flag) then
@@ -1371,6 +1551,8 @@ module module_mp_tempo_main
           column_mp_active, qh_col_any, n, precip=tempo_main_diags%hail_liquid_equiv_precip)
 
         !! columns still substepping: zero fall speeds and work copy of hail mass
+        !$acc parallel
+        !$acc loop gang collapse(2) private(k)
         do j = TEMPO_JTS, TEMPO_JTE
           do i = TEMPO_ITS, TEMPO_ITE
             col_mask(i,j) = column_mp_active(i,j) .and. qh_col_any(i,j) .and. n <= substeps_sedi(i,j)
@@ -1384,6 +1566,7 @@ module module_mp_tempo_main
             endif
           enddo
         enddo
+        !$acc end parallel
 
         call hail_check_and_update(kts, kte, its, ite, jts, jte, rho, l_qh, xrx, rh, nh, qhten, ilamh, dt, odt, &
           column_mp_active=col_mask)
@@ -1399,6 +1582,8 @@ module module_mp_tempo_main
     call nvtx_range_pop()
 
     !! column_j3c_init: snow sedimentation control defaults (active columns)
+    !$acc parallel
+    !$acc loop gang vector collapse(2)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         if (column_mp_active(i,j)) then
@@ -1407,6 +1592,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
 
     !! preliminary snow fallspeed (sets substeps_sedi, ktop_sedi) before Eulerian sedimentation
     call nvtx_range_push('snow_fallspeed')
@@ -1415,19 +1601,25 @@ module module_mp_tempo_main
     call nvtx_range_pop()
 
     !! column_j3c_qs: per-column snow presence before sedimentation (OpenACC; avoids any() on device)
+    !$acc parallel
+    !$acc loop gang vector collapse(2)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         qs_col_any(i,j) = .false.
         if (column_mp_active(i,j)) then
+          !$acc loop seq
           do k = kts, kte
             if (l_qs(k,i,j)) qs_col_any(i,j) = .true.
           enddo
         endif
       enddo
     enddo
+    !$acc end parallel
 
     !! column_j3c_substeps_max: tile max snow sedimentation substeps (active columns with snow)
     substeps_sedi_max = 1
+    !$acc parallel
+    !$acc loop gang vector collapse(2) reduction(max:substeps_sedi_max)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         if (column_mp_active(i,j) .and. qs_col_any(i,j)) then
@@ -1435,6 +1627,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
 
     !! column_j3c: snow Eulerian sedimentation substeps (OpenACC: n outer; (j,i) inner)
     call nvtx_range_push('column_j3c_snow_sedimentation')
@@ -1447,6 +1640,8 @@ module module_mp_tempo_main
     call nvtx_range_pop()
 
     !! column_j3c2_init: ice sedimentation control defaults (active columns)
+    !$acc parallel
+    !$acc loop gang vector collapse(2)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         if (column_mp_active(i,j)) then
@@ -1455,6 +1650,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
 
     !! preliminary ice fallspeed (sets substeps_sedi, ktop_sedi) before Eulerian sedimentation
     call nvtx_range_push('ice_fallspeed')
@@ -1463,22 +1659,28 @@ module module_mp_tempo_main
     call nvtx_range_pop()
 
     !! column_j3c2_qi: per-column ice presence before sedimentation (OpenACC; avoids any() on device)
+    !$acc parallel
+    !$acc loop gang vector collapse(2)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         qi_col_any(i,j) = .false.
         if (column_mp_active(i,j)) then
+          !$acc loop seq
           do k = kts, kte
             if (l_qi(k,i,j)) qi_col_any(i,j) = .true.
           enddo
         endif
       enddo
     enddo
+    !$acc end parallel
 
     !! column_j3c2: ice Eulerian sedimentation (OpenACC: one (j,i) pass per routine)
     call nvtx_range_push('column_j3c2_ice_sedimentation')
 
     !! column_j3c2_substeps_max: tile max ice sedimentation substeps (active columns with ice)
     substeps_sedi_max = 1
+    !$acc parallel
+    !$acc loop gang vector collapse(2) reduction(max:substeps_sedi_max)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         if (column_mp_active(i,j) .and. qi_col_any(i,j)) then
@@ -1486,6 +1688,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
 
     do n = 1, substeps_sedi_max
       !! column_j3c2_ri: Eulerian sedimentation for ice mass
@@ -1500,6 +1703,8 @@ module module_mp_tempo_main
     call nvtx_range_pop()
 
     !! column_j3c3_init: cloud sedimentation control defaults (active columns)
+    !$acc parallel
+    !$acc loop gang vector collapse(2)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         if (column_mp_active(i,j)) then
@@ -1508,6 +1713,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
 
     !! preliminary cloud fallspeed (sets ktop_sedi) before Eulerian sedimentation
     call nvtx_range_push('cloud_fallspeed')
@@ -1516,16 +1722,20 @@ module module_mp_tempo_main
     call nvtx_range_pop()
 
     !! column_j3c3_qc: per-column cloud presence before sedimentation (OpenACC; avoids any() on device)
+    !$acc parallel
+    !$acc loop gang vector collapse(2)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         qc_col_any(i,j) = .false.
         if (column_mp_active(i,j)) then
+          !$acc loop seq
           do k = kts, kte
             if (l_qc(k,i,j)) qc_col_any(i,j) = .true.
           enddo
         endif
       enddo
     enddo
+    !$acc end parallel
 
     !! column_j3c3: cloud Eulerian sedimentation (OpenACC: one (j,i) pass per routine)
     call nvtx_range_push('column_j3c3_cloud_sedimentation')
@@ -1556,6 +1766,8 @@ module module_mp_tempo_main
     endif
 
     !! column_j3e: final host-state update (t3d, qv3d, rho, optional aerosol 3d)
+    !$acc parallel
+    !$acc loop gang vector collapse(3)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         do k = 1, nz
@@ -1573,6 +1785,7 @@ module module_mp_tempo_main
         enddo
       enddo
     enddo
+    !$acc end parallel
 
     if (present(nc3d)) then
       call nvtx_range_push('cloud_check_and_update')
@@ -1601,9 +1814,12 @@ module module_mp_tempo_main
 
     !! column_j3e6: snow moment workspace after ice/snow checks (gang over columns, vector over k; snow_moments is acc routine)
     call nvtx_range_push('snow_moments_column_j3e6')
+    !$acc parallel
+    !$acc loop gang collapse(2)
     column_j3e6: do j = TEMPO_JTS, TEMPO_JTE
       column_i3e6: do i = TEMPO_ITS, TEMPO_ITE
         if (column_mp_active(i,j)) then
+          !$acc loop vector private(tc0)
           do k = 1, nz
             smo0(k,i,j) = 0._dp
             smo1(k,i,j) = 0._dp
@@ -1625,6 +1841,7 @@ module module_mp_tempo_main
         endif
       enddo column_i3e6
     enddo column_j3e6
+    !$acc end parallel
     call nvtx_range_pop()
 
     if (present(ng3d) .and. present(qb3d)) then
@@ -1645,6 +1862,8 @@ module module_mp_tempo_main
     call nvtx_range_pop()
 
     !! column_j3f: frozen_fraction diagnostic from precip components
+    !$acc parallel
+    !$acc loop gang vector collapse(2)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         if (column_mp_active(i,j)) then
@@ -1660,6 +1879,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
 
     call nvtx_range_push('freezing_rain')
     call freezing_rain(kts, kte, its, ite, jts, jte, temp, tempo_main_diags%rain_precip, tempo_main_diags%cloud_precip, &
@@ -1667,6 +1887,8 @@ module module_mp_tempo_main
     call nvtx_range_pop()
 
     !! column_j3g: cloud_number_mixing_ratio diagnostic (full column)
+    !$acc parallel
+    !$acc loop gang vector collapse(3)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         do k = 1, nz
@@ -1676,8 +1898,11 @@ module module_mp_tempo_main
         enddo
       enddo
     enddo
+    !$acc end parallel
 
     !! column_j3g2: rain_med_vol_diam diagnostic (full column)
+    !$acc parallel
+    !$acc loop gang vector collapse(3)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         do k = 1, nz
@@ -1687,8 +1912,11 @@ module module_mp_tempo_main
         enddo
       enddo
     enddo
+    !$acc end parallel
 
     !! column_j3g3: graupel_med_vol_diam diagnostic (full column)
+    !$acc parallel
+    !$acc loop gang vector collapse(3)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         do k = 1, nz
@@ -1698,6 +1926,7 @@ module module_mp_tempo_main
         enddo
       enddo
     enddo
+    !$acc end parallel
 
     if (tempo_cfgs%refl10cm_flag) then
       call nvtx_range_push('reflectivity_10cm')
@@ -1708,6 +1937,8 @@ module module_mp_tempo_main
     endif
 
     !! combine graupel and hail for the hail-size diagnostic
+    !$acc parallel
+    !$acc loop gang vector collapse(3)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         do k = 1, nz
@@ -1727,6 +1958,7 @@ module module_mp_tempo_main
         enddo
       enddo
     enddo
+    !$acc end parallel
     if (present(ng3d) .and. present(qb3d)) then
       call graupel_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qg, qg3d, rg, ng, rb, idx_bg, qgten, ngten, qbten, &
         ilamg, mvd_g, column_mp_active=column_mp_active, ng3d=ng3d, qb3d=qb3d)
@@ -1744,6 +1976,8 @@ module module_mp_tempo_main
 
     !! effective-radius diagnostics: BL / cloud_check prep, then effective_radius (OpenACC: parallel over columns)
     call nvtx_range_push('column_j3g6a_effective_radius_prep')
+    !$acc parallel
+    !$acc loop gang collapse(2) private(k)
     column_j3g6a: do j = TEMPO_JTS, TEMPO_JTE
       column_i3g6a: do i = TEMPO_ITS, TEMPO_ITE
         if (column_mp_active(i,j)) then
@@ -1755,12 +1989,14 @@ module module_mp_tempo_main
               else
                 xnx(kts:kte,i,j) = ncsave(kts:kte,i,j) / rho(kts:kte,i,j)
               endif
+              !$acc loop seq
               do k = kts, kte
                 if ((xrx(k,i,j) <= r1) .and. &
                   (qc_bl3d(k,i,j) > 1.e-9_wp) .and. (qcfrac_bl3d(k,i,j) > 0._wp)) then
                   xrx(k,i,j) = xrx(k,i,j) + qc_bl3d(k,i,j) / qcfrac_bl3d(k,i,j)
                 endif
               enddo
+              !$acc loop seq
               do k = kts, kte
                 if (xrx(k,i,j) <= 1.e-12_wp) xrx(k,i,j) = 0._wp
               enddo
@@ -1773,6 +2009,7 @@ module module_mp_tempo_main
         endif
       enddo column_i3g6a
     enddo column_j3g6a
+    !$acc end parallel
     call nvtx_range_pop()
 
     if ((tempo_cfgs%re_cloud_flag) .and. (tempo_cfgs%re_ice_flag) .and. (tempo_cfgs%re_snow_flag)) then
@@ -1790,11 +2027,13 @@ module module_mp_tempo_main
     endif
 
     if (allocated(ncsave)) then
+      !$acc exit data delete(ncsave)
       deallocate(ncsave)
     endif
 
     !! Close structured data region for stack-allocated tile workspace (opened just after
     !! the associate / before column_j1a_tile_init).
+    !$acc end data
 
     end associate
 
@@ -1821,12 +2060,15 @@ module module_mp_tempo_main
     integer :: i, j, k
     logical :: active_col
 
+    !$acc parallel
+    !$acc loop gang collapse(2) private(active_col)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         active_col = .true.
         if (present(column_mp_active)) active_col = column_mp_active(i, j)
         if (active_col) then
 
+        !$acc loop vector private(tempc, melt_prefactor, rho_g_val)
         do k = kts, kte
           hail_fraction(k,i,j) = 0._wp
           qh1d(k,i,j) = 0._wp
@@ -1877,6 +2119,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine compute_hail_fraction
 
 
@@ -1900,12 +2143,15 @@ module module_mp_tempo_main
     integer :: i, j, k
     logical :: active_col
 
+    !$acc parallel
+    !$acc loop gang collapse(2) private(active_col)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         active_col = .true.
         if (present(column_mp_active)) active_col = column_mp_active(i, j)
         if (active_col) then
 
+        !$acc loop vector private(lamh, ygra1, zans1, n0_exp, lam_exp, n0_h)
         do k = kts, kte
           if (qh1d(k,i,j)+qhten(k,i,j)*dt > r1) then
             l_qh(k,i,j) = .true.
@@ -1933,6 +2179,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine hail_check_and_update
 
 
@@ -1954,6 +2201,8 @@ module module_mp_tempo_main
     use_nwfa3d = present(nwfa3d)
     use_nifa3d = present(nifa3d)
 
+    !$acc parallel
+    !$acc loop gang vector collapse(3)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         do k = kts, kte
@@ -1972,6 +2221,7 @@ module module_mp_tempo_main
         enddo
       enddo
     enddo
+    !$acc end parallel
   end subroutine aerosol_check_and_update
 
 
@@ -2007,6 +2257,9 @@ module module_mp_tempo_main
     use_nc3d = present(nc3d)
     use_ncsave = present(ncsave)
 
+    !$acc data create(qcwork, ncwork)
+    !$acc parallel
+    !$acc loop gang vector collapse(2) private(lamc, xdc, hit_limit, nu_c)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         if (use_cmp) then
@@ -2018,6 +2271,7 @@ module module_mp_tempo_main
           ncwork(kts:kte, i, j) = nc3d(kts:kte, i, j)
         endif
 
+        !$acc loop seq
         do k = kts, kte
           hit_limit = .false.
           if (qcwork(k, i, j)+qcten(k, i, j)*dt > r1) then
@@ -2084,6 +2338,8 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
+    !$acc end data
   end subroutine cloud_check_and_update
 
 
@@ -2124,6 +2380,9 @@ module module_mp_tempo_main
       endif
     endif
 
+    !$acc data create(qwork, nwork)
+    !$acc parallel
+    !$acc loop gang vector collapse(2) private(lamr, hit_limit)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         if (use_cmp) then
@@ -2137,6 +2396,7 @@ module module_mp_tempo_main
         qwork(kts:kte, i, j) = qr3d(kts:kte, i, j)
         nwork(kts:kte, i, j) = nr3d(kts:kte, i, j)
 
+        !$acc loop seq
         do k = kts, kte
           hit_limit = .false.
           if (qwork(k, i, j)+qrten(k, i, j)*dt > r1) then
@@ -2187,6 +2447,8 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
+    !$acc end data
   end subroutine rain_check_and_update
 
 
@@ -2217,6 +2479,9 @@ module module_mp_tempo_main
     if (present(update_qi_ni_state)) write_qi_ni = update_qi_ni_state
     use_cmp = present(column_mp_active)
 
+    !$acc data create(qiwork, niwork)
+    !$acc parallel
+    !$acc loop gang vector collapse(2) private(lami, xdi, hit_limit)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         if (use_cmp) then
@@ -2226,6 +2491,7 @@ module module_mp_tempo_main
         qiwork(kts:kte, i, j) = qi3d(kts:kte, i, j)
         niwork(kts:kte, i, j) = ni3d(kts:kte, i, j)
 
+        !$acc loop seq
         do k = kts, kte
           hit_limit = .false.
           if (qiwork(k, i, j)+qiten(k, i, j)*dt > r1) then
@@ -2275,6 +2541,8 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
+    !$acc end data
   end subroutine ice_check_and_update
 
 
@@ -2299,6 +2567,9 @@ module module_mp_tempo_main
     if (present(update_qs_state)) write_qs = update_qs_state
     use_cmp = present(column_mp_active)
 
+    !$acc data create(qswork)
+    !$acc parallel
+    !$acc loop gang vector collapse(2)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         if (use_cmp) then
@@ -2307,6 +2578,7 @@ module module_mp_tempo_main
 
         qswork(kts:kte, i, j) = qs3d(kts:kte, i, j)
 
+        !$acc loop seq
         do k = kts, kte
           if (qswork(k, i, j)+qsten(k, i, j)*dt > r1) then
             l_qs(k, i, j) = .true.
@@ -2323,6 +2595,8 @@ module module_mp_tempo_main
         if (write_qs) qs3d(kts:kte, i, j) = qswork(kts:kte, i, j)
       enddo
     enddo
+    !$acc end parallel
+    !$acc end data
   end subroutine snow_check_and_update
 
 
@@ -2376,6 +2650,9 @@ module module_mp_tempo_main
       endif
     endif
 
+    !$acc data create(qwork, nwork, qbwork)
+    !$acc parallel
+    !$acc loop gang vector collapse(2) private(lamg, ygra1, zans1, n0_exp, lam_exp, hit_limit)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         if (use_cmp) then
@@ -2395,6 +2672,7 @@ module module_mp_tempo_main
           qbwork(kts:kte, i, j) = qb3d(kts:kte, i, j)
         endif
 
+        !$acc loop seq
         do k = kts, kte
           hit_limit = .false.
           if (qwork(k, i, j)+qgten(k, i, j)*dt > r1) then
@@ -2474,11 +2752,14 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
+    !$acc end data
 
   end subroutine graupel_check_and_update
 
 
   subroutine graupel_init(kts, kte, rho, qg1d, ng1d, qb1d)
+  !$acc routine vector
     !! initializes graupel number and volume if both are zero
     !! and hail-aware = true
     use module_mp_tempo_params, only : r1, meters3_to_liters, &
@@ -2492,6 +2773,7 @@ module module_mp_tempo_main
     real(dp) :: lamg
     real(wp) :: mvd_g, rg, ng, rb
 
+    !$acc loop vector private(rg, rb, idx, mvd_g, lamg, ng)
     do k = kts, kte
       if (qg1d(k) > r1) then
         rg = qg1d(k)*rho(k)
@@ -2522,12 +2804,15 @@ module module_mp_tempo_main
     real(wp) :: tempc, otemp
     logical :: active_col
 
+    !$acc parallel
+    !$acc loop gang collapse(2) private(tempc, otemp, active_col)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         active_col = .true.
         if (present(column_mp_active)) active_col = column_mp_active(i, j)
         if (active_col) then
           column_supersaturated(i, j) = .false.
+          !$acc loop vector
           do k = kts, kte
             otemp = 1._wp / temp(k, i, j)
             tempc = temp(k, i, j) - t0
@@ -2564,6 +2849,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine thermo_vars
 
 
@@ -2592,12 +2878,15 @@ module module_mp_tempo_main
     integer :: i, j, k
     logical :: active_col
 
+    !$acc parallel
+    !$acc loop gang collapse(2) private(active_col)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         active_col = .true.
         if (present(column_mp_active)) active_col = column_mp_active(i, j)
         if (active_col) then
 
+        !$acc loop vector private(sump, rate_max, ratio, rate_before)
         do k = kts, kte
           ! losses to vapor include, deposition nucleation; ice, snow, and graupel
           ! depositional growth; Koop nucleation
@@ -2797,6 +3086,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine check_over_depletion
 
 
@@ -2820,12 +3110,15 @@ module module_mp_tempo_main
     integer :: i, j, k
     logical :: active_col
 
+    !$acc parallel
+    !$acc loop gang collapse(2) private(active_col)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         active_col = .true.
         if (present(column_mp_active)) active_col = column_mp_active(i, j)
         if (active_col) then
 
+        !$acc loop vector private(orho, lfus2, massg_sources, volg_sources, dens_weight, final_weight, frozen_terms, riming_terms, dens_pm, rho_scw, rho_gcw, rho_src, p_mean = 5._wp   ! power-mean exponent for density weighting)
         do k = kts, kte
           orho = 1./rho(k,i,j)
           lfus2 = lsub - lvap(k,i,j)
@@ -2924,6 +3217,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine sum_tendencies
 
 
@@ -2948,6 +3242,8 @@ module module_mp_tempo_main
 
     use_n = present(n)
 
+    !$acc parallel
+    !$acc loop gang collapse(2) private(sed_r, ktop, steps, odz, orho, k, n_ok)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         if (column_mp_active(i,j) .and. col_any(i,j)) then
@@ -2958,6 +3254,7 @@ module module_mp_tempo_main
             steps = substeps_sedi(i,j)
             ktop = ktop_sedi(i,j)
 
+            !$acc loop seq
             do k = kte, kts, -1
               sed_r(k) = vt(k,i,j)*xr(k,i,j)
             enddo
@@ -2967,6 +3264,7 @@ module module_mp_tempo_main
             xten(k,i,j) = xten(k,i,j) - sed_r(k)*odz*(1._wp/real(steps, kind=wp))*orho
             xr(k,i,j) = max(limit, xr(k,i,j) - sed_r(k)*odz*dt*(1._wp/real(steps, kind=wp)))
 
+            !$acc loop seq
             do k = ktop, kts, -1
               odz = 1._wp/dz3d(k,i,j)
               orho = 1._wp/rho(k,i,j)
@@ -2984,6 +3282,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine sedimentation
 
 
@@ -3005,6 +3304,9 @@ module module_mp_tempo_main
     real(wp) :: zi(kts:kte+1), wi(kts:kte+1), za(kts:kte+2), dza(kts:kte+1), qa(kts:kte+1), qmi(kts:kte+1), qpi(kts:kte+1), &
       net_flx(kts:kte), precip_flx(kts:kte), rr_save(kts:kte)
 
+    !$acc parallel
+    !$acc loop gang collapse(2) private(steps, fa1, fa2, con1, decfl, dip, slope_dim, tl, th, tl2, th2, qqd, qqh, qql, zsum, qsum, &
+    !$acc   orho, dql, dqh, zi, wi, za, dza, qa, qmi, qpi, net_flx, precip_flx, rr_save, k, kk, kb, kt, m)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         if (column_mp_active(i,j) .and. col_any(i,j) .and. n <= substeps_sedi(i,j)) then
@@ -3164,6 +3466,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine semilagrangian_sedimentation
 
 
@@ -3202,6 +3505,8 @@ module module_mp_tempo_main
       endif
     endif
 
+    !$acc parallel
+    !$acc loop gang vector collapse(2) private(lamr, dz_by_vt, col_has_qr)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         if (use_cmp) then
@@ -3212,6 +3517,7 @@ module module_mp_tempo_main
           if (n > substeps_sedi(i, j)) cycle
         elseif (gr_skip_if_empty) then
           col_has_qr = .false.
+          !$acc loop seq
           do k = kts, kte
             if (l_qr(k, i, j)) then
               col_has_qr = .true.
@@ -3225,6 +3531,7 @@ module module_mp_tempo_main
           ktop_sedi(i, j) = 1
           substeps_sedi(i, j) = 1
         endif
+        !$acc loop seq
         do k = kte, kts, -1
           if (rr(k, i, j) > r1) then
             lamr = 1._dp / ilamr(k, i, j)
@@ -3247,6 +3554,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine rain_fallspeed
 
 
@@ -3283,6 +3591,8 @@ module module_mp_tempo_main
       endif
     endif
 
+    !$acc parallel
+    !$acc loop gang vector collapse(2) private(dz_by_vt, vth, col_has_qh)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         if (use_cmp) then
@@ -3293,6 +3603,7 @@ module module_mp_tempo_main
           if (n > substeps_sedi(i, j)) cycle
         elseif (skip_if_empty) then
           col_has_qh = .false.
+          !$acc loop seq
           do k = kts, kte
             if (l_qh(k, i, j)) then
               col_has_qh = .true.
@@ -3306,6 +3617,7 @@ module module_mp_tempo_main
           ktop_sedi(i, j) = 1
           substeps_sedi(i, j) = 1
         endif
+        !$acc loop seq
         do k = kte, kts, -1
           if (rh(k, i, j) > r1) then
             vth = rhof(k, i, j)*av_g(nrhg)*cgg(6,nrhg)*ogg3 * ilamh(k, i, j)**bv_g(nrhg)
@@ -3326,6 +3638,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine hail_fallspeed
 
 
@@ -3368,6 +3681,8 @@ module module_mp_tempo_main
       endif
     endif
 
+    !$acc parallel
+    !$acc loop gang vector collapse(2) private(dz_by_vt, dens_g, afall, bfall, col_has_qg)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         if (use_cmp) then
@@ -3378,6 +3693,7 @@ module module_mp_tempo_main
           if (n > substeps_sedi(i, j)) cycle
         elseif (gg_skip_if_empty) then
           col_has_qg = .false.
+          !$acc loop seq
           do k = kts, kte
             if (l_qg(k, i, j)) then
               col_has_qg = .true.
@@ -3391,6 +3707,7 @@ module module_mp_tempo_main
           ktop_sedi(i, j) = 1
           substeps_sedi(i, j) = 1
         endif
+        !$acc loop seq
         do k = kte, kts, -1
           if (rg(k, i, j) > r1) then
             if (use_qb3d) then
@@ -3427,6 +3744,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine graupel_fallspeed
 
 
@@ -3458,6 +3776,8 @@ module module_mp_tempo_main
     qs_skip_if_empty = .false.
     if (present(l_qs_flag)) qs_skip_if_empty = l_qs_flag
 
+    !$acc parallel
+    !$acc loop gang vector collapse(2) private(dz_by_vt, vts, sr, xds, mrat, ils1, ils2, t1_vts, t2_vts, t3_vts, t4_vts, col_has_qs, compute_sedi)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         compute_sedi = .true.
@@ -3470,6 +3790,7 @@ module module_mp_tempo_main
         endif
         if (compute_sedi .and. qs_skip_if_empty) then
           col_has_qs = .false.
+          !$acc loop seq
           do k = kts, kte
             if (l_qs(k, i, j)) then
               col_has_qs = .true.
@@ -3485,6 +3806,7 @@ module module_mp_tempo_main
         if (compute_sedi) then
           ktop_sedi(i, j) = 1
           substeps_sedi(i, j) = 1
+          !$acc loop seq
           do k = kte, kts, -1
             if (rs(k, i, j) > r1) then
               xds = smoc(k, i, j) / smob(k, i, j)
@@ -3518,6 +3840,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine snow_fallspeed
 
 
@@ -3545,6 +3868,8 @@ module module_mp_tempo_main
     qi_skip_if_empty = .false.
     if (present(l_qi_flag)) qi_skip_if_empty = l_qi_flag
 
+    !$acc parallel
+    !$acc loop gang vector collapse(2) private(dz_by_vt, col_has_qi, compute_sedi)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         compute_sedi = .true.
@@ -3557,6 +3882,7 @@ module module_mp_tempo_main
         endif
         if (compute_sedi .and. qi_skip_if_empty) then
           col_has_qi = .false.
+          !$acc loop seq
           do k = kts, kte
             if (l_qi(k, i, j)) then
               col_has_qi = .true.
@@ -3572,6 +3898,7 @@ module module_mp_tempo_main
         if (compute_sedi) then
           ktop_sedi(i, j) = 1
           substeps_sedi(i, j) = 1
+          !$acc loop seq
           do k = kte, kts, -1
             if (ri(k, i, j) > r1) then
               vt(k, i, j) = rhof(k, i, j)*av_i*cig(3)*oig2 * ilami(k, i, j)**bv_i
@@ -3590,6 +3917,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine ice_fallspeed
 
 
@@ -3616,6 +3944,8 @@ module module_mp_tempo_main
     qc_skip_if_empty = .false.
     if (present(l_qc_flag)) qc_skip_if_empty = l_qc_flag
 
+    !$acc parallel
+    !$acc loop gang vector collapse(2) private(hgt, nu_c, col_has_qc, compute_sedi, still_within_500m_agl)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         compute_sedi = .true.
@@ -3627,6 +3957,7 @@ module module_mp_tempo_main
         endif
         if (compute_sedi .and. qc_skip_if_empty) then
           col_has_qc = .false.
+          !$acc loop seq
           do k = kts, kte
             if (l_qc(k, i, j)) then
               col_has_qc = .true.
@@ -3644,6 +3975,7 @@ module module_mp_tempo_main
           ! clouds/fog settle below 500 m agl
           hgt = 0._wp
           still_within_500m_agl = .true.
+          !$acc loop seq
           do k = kts, kte - 1
             if (still_within_500m_agl) then
               if (rc(k, i, j) > r2) ktop_sedi(i, j) = k
@@ -3652,6 +3984,7 @@ module module_mp_tempo_main
             endif
           enddo
 
+          !$acc loop seq
           do k = ktop_sedi(i, j), kts, -1
             if (rc(k, i, j) > r1 .and. w3d(k, i, j) < 0.1_wp) then
               nu_c = get_nuc(nc(k, i, j))
@@ -3662,6 +3995,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine cloud_fallspeed
 
 
@@ -3689,12 +4023,15 @@ module module_mp_tempo_main
     integer :: i, j, k
     logical :: active_col
 
+    !$acc parallel
+    !$acc loop gang collapse(2) private(active_col)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         active_col = .true.
         if (present(column_mp_active)) active_col = column_mp_active(i, j)
         if (active_col) then
 
+        !$acc loop seq private(clap, fcd, dfcd, xrc, xnc, orho, tempc, otemp, rvs, rvs_p, rvs_pp, gamsc, alphsc, xsat, t1_evap, dc_star, n, idx_d, idx_n, idx_c)
         do k = kts, kte
           if (abs(ssatw(k,i,j)) < eps) cycle ! RH = 100%
           if (.not. l_qc(k,i,j) .and. ssatw(k,i,j) <= 0._wp) cycle ! clear and subsaturated
@@ -3757,6 +4094,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine cloud_condensation
 
 
@@ -3781,12 +4119,16 @@ module module_mp_tempo_main
     real(dp) :: lamr, n0_r
     logical :: active_col
 
+    !$acc parallel
+    !$acc loop gang collapse(2) private(active_col)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         active_col = .true.
         if (present(column_mp_active)) active_col = column_mp_active(i, j)
         if (active_col) then
 
+        !$acc loop vector private(orho, tempc, otemp, rvs, rvs_p, rvs_pp, gamsc, alphsc, xsat, &
+        !$acc& t1_evap, rate_max, eva_factor, lamr, n0_r)
         do k = kts, kte
           if (l_qr(k, i, j)) then
             if ((ssatw(k, i, j) < -eps) .and. tend%prw_vcd(k, i, j) <= 0._dp) then
@@ -3833,6 +4175,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine rain_evaporation
 
 
@@ -3856,6 +4199,8 @@ module module_mp_tempo_main
     use_nc3d = present(nc3d)
     use_ncsave = present(ncsave)
 
+    !$acc parallel
+    !$acc loop gang vector collapse(2) private(xri, xrc, lfus2, xnc, compute_col)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         compute_col = .true.
@@ -3863,6 +4208,7 @@ module module_mp_tempo_main
           if (.not. column_mp_active(i, j)) compute_col = .false.
         endif
         if (compute_col) then
+          !$acc loop seq
           do k = kts, kte
             ! instantly melt all cloud ice
             xri = max(0._wp, qi3d(k, i, j)+qiten(k, i, j)*dt)
@@ -3894,10 +4240,12 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine freeze_cloud_melt_ice
 
 
   function koop_nucleation(temp, ssatw, naero, dt) result(nuc)
+  !$acc routine seq
     !! aqueous solution freezing of water from
     !! [Koop et al. (2000)](https://doi.org/10.1038/35020537)
     !! newer research suggests that the freezing rate should be lower
@@ -3927,6 +4275,7 @@ module module_mp_tempo_main
 
 
   function activate_cloud_number(temp, w1d, nwfa, land) result(activ)
+  !$acc routine seq
     !! calculations numer of cloud droplets activated
 
     real(wp), intent(in) :: temp, w1d, nwfa
@@ -4024,6 +4373,8 @@ module module_mp_tempo_main
     integer :: i, j, k, nu_c, idx
     logical :: active_col
 
+    !$acc parallel
+    !$acc loop gang collapse(2) private(active_col)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         active_col = .true.
@@ -4034,6 +4385,7 @@ module module_mp_tempo_main
         !> [Seifert and Beheng (2001)](https://doi.org/10.1016/S0169-8095(01)00126-0)
         !> and drop break-up follows
         !> [Verlinde and Cotton (1993)](https://doi.org/10.1175/1520-0493(1993)121<2776:FMOONC>2.0.CO;2)
+        !$acc loop vector private(lamr, lamc, n0_r, ef_rr, dc_g, dc_b, xdc, zeta1, zeta, taud, tau, ef_rw, nu_c, idx)
         do k = kts, kte
           if (l_qr(k, i, j)) then
             if (mvd_r(k, i, j) > d0r) then
@@ -4084,6 +4436,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine warm_rain
 
 
@@ -4121,12 +4474,15 @@ module module_mp_tempo_main
     integer :: i, j, k
     logical :: active_col
 
+    !$acc parallel
+    !$acc loop gang vector collapse(2) private(active_col)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         active_col = .true.
         if (present(column_mp_active)) active_col = column_mp_active(i, j)
         if (active_col) then
 
+        !$acc loop vector private(xds, xdg, n0_g, lamc, xdh, n0_h, prg_wet, ef_sw, vtg, stoke_g, const_ri, tempc, rime_dens, ef_gw, ef_hw, t1_qg_qc, r_frac, g_frac, vts, tf, snow_dens_frac, t1_qh_qc, t2_qg_me, idxs, nu_c)
         do k = kts, kte
           tempc = temp(k,i,j) - t0
           vtboost(k,i,j) = 1._wp
@@ -4268,10 +4624,12 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine riming
 
 
   elemental function rime_density(ri) result(rho_rime)
+  !$acc routine seq
     !! rime density \([kg\, m^{-3}]\) from the impact parameter
     !! \(Ri = -r_d V / T\) (\(r_d\) in \(\mu m\), \(V\) in \(m\, s^{-1}\), \(T\) in C)
     !!
@@ -4303,6 +4661,7 @@ module module_mp_tempo_main
 
 
   subroutine get_snow_table_index(rs, idx_s)
+  !$acc routine seq
     !! get snow table index from snow mass
 
     real(wp), intent(in) :: rs
@@ -4320,6 +4679,7 @@ module module_mp_tempo_main
 
 
   subroutine get_temperature_table_index(tempk, idx_t)
+  !$acc routine seq
     !! get temperature table index
     
     real(wp), intent(in) :: tempk
@@ -4334,6 +4694,7 @@ module module_mp_tempo_main
 
 
   subroutine get_rain_table_index(rr, ilamr, idx_r, idx_r1)
+  !$acc routine seq
     !! get rain table indices from rain mass and lambda
 
     real(wp), intent(in) :: rr
@@ -4364,6 +4725,7 @@ module module_mp_tempo_main
 
 
   subroutine get_graupel_table_index(rg, ilamg, idx, idx_g, idx_g1)
+  !$acc routine seq
     !! get graupel table indices from graupel mass, lambda, and density index
 
     real(wp), intent(in) :: rg
@@ -4395,6 +4757,7 @@ module module_mp_tempo_main
 
 
   subroutine get_cloud_table_index(rc, nc, idx_c, idx_n)
+  !$acc routine seq
     !! get cloud table index from mass and number
 
     real(wp), intent(in) :: rc, nc
@@ -4415,6 +4778,7 @@ module module_mp_tempo_main
 
 
   subroutine get_ice_table_index(ri, ni, idx_i, idx_i1)
+  !$acc routine seq
     !! get ice table index from mass and number
 
     real(wp), intent(in) :: ri, ni
@@ -4463,12 +4827,15 @@ module module_mp_tempo_main
     integer :: i, j, k
     logical :: active_col
 
+    !$acc parallel
+    !$acc loop gang collapse(2) private(active_col)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         active_col = .true.
         if (present(column_mp_active)) active_col = column_mp_active(i, j)
         if (active_col) then
 
+        !$acc loop vector private(idx_r, idx_r1, idx_s, idx_t, idx_g, idx_g1, idx_h, idx_h1)
         do k = kts, kte
           if (l_qr(k,i,j) .and. l_qs(k,i,j)) then
             if (rr(k,i,j) >= r_r(1) .and. rs(k,i,j) >= r_s(1)) then
@@ -4563,6 +4930,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine rain_snow_rain_graupel
 
 
@@ -4590,12 +4958,15 @@ module module_mp_tempo_main
     integer :: i, j, k
     logical :: active_col
 
+    !$acc parallel
+    !$acc loop gang vector collapse(2) private(active_col)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         active_col = .true.
         if (present(column_mp_active)) active_col = column_mp_active(i, j)
         if (active_col) then
 
+        !$acc loop vector private(rate_max, tempc, xni, xnc, rime_autoconv_ratio, idx_in, idx_r, idx_r1, idx_tc, idx_c, idx_n)
         do k = kts, kte
           if (temp(k,i,j) < t0) then
             tempc = temp(k,i,j) - t0
@@ -4679,10 +5050,12 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine ice_nucleation
 
 
   function demott_nucleation(tempc, rho, nifa) result(nuc)
+  !$acc routine seq
     !! DeMott nucleation
 
     real(wp), intent(in) :: tempc, rho, nifa
@@ -4698,6 +5071,7 @@ module module_mp_tempo_main
 
 
   subroutine get_in_table_index(xni, idx_in)
+  !$acc routine seq
     !! get ice nuclei table index
 
     real(wp), intent(in) :: xni
@@ -4719,6 +5093,7 @@ module module_mp_tempo_main
 
 
   subroutine get_t1_subl(kts, kte, rho, temp, qvsi, tcond, diffu, ssati, t1_subl)
+  !$acc routine seq
     !! calculations thermodynamic term used in depositional growth and melting
 
     integer, intent(in) :: kts, kte
@@ -4777,6 +5152,8 @@ module module_mp_tempo_main
     integer :: i, j, k
     logical :: active_col
 
+    !$acc parallel
+    !$acc loop gang vector collapse(2) private(active_col, t1_subl)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         active_col = .true.
@@ -4786,6 +5163,7 @@ module module_mp_tempo_main
         call get_t1_subl(kts, kte, rho(kts:kte, i, j), temp(kts:kte, i, j), qvsi(kts:kte, i, j), tcond(kts:kte, i, j), &
           diffu(kts:kte, i, j), ssati(kts:kte, i, j), t1_subl)
 
+        !$acc loop vector private(xdi, xmi, oxmi, c_snow, rate_max, otemp, rvs, t2_qg_sd, rime_autoconv_ratio, lamr, n0_r, n0_g, n0_h, idx_i, idx_i1)
         do k = kts, kte
           otemp = 1._wp/temp(k,i,j)
           rvs = rho(k,i,j)*qvsi(k,i,j)
@@ -4911,6 +5289,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine ice_processes
 
 
@@ -4942,6 +5321,8 @@ module module_mp_tempo_main
     integer :: i, j, k
     logical :: active_col
 
+    !$acc parallel
+    !$acc loop gang vector collapse(2) private(active_col, t1_subl)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         active_col = .true.
@@ -4951,6 +5332,7 @@ module module_mp_tempo_main
         call get_t1_subl(kts, kte, rho(kts:kte, i, j), temp(kts:kte, i, j), qvsi(kts:kte, i, j), tcond(kts:kte, i, j), &
           diffu(kts:kte, i, j), ssati(kts:kte, i, j), t1_subl)
 
+        !$acc loop vector private(tempc, otemp, rvs, melt_f, t2_qg_me, t2_qg_sd, t2_qh_me, melt_constant_1, melt_constant_2, n0_g, n0_melt, lamg, n0_h)
         do k = kts, kte
           otemp = 1._wp/temp(k,i,j)
           tempc = temp(k,i,j) - t0
@@ -5051,6 +5433,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine melting
 
 
@@ -5077,11 +5460,14 @@ module module_mp_tempo_main
     integer :: i, j, k
     logical :: active_col
 
+    !$acc parallel
+    !$acc loop gang vector collapse(2) private(active_col)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         active_col = .true.
         if (present(column_mp_active)) active_col = column_mp_active(i, j)
         if (active_col) then
+        !$acc loop vector private(ef_ra, ef_sa, ef_ga, t1_qg_qc, n0_r, xds, xdg, n0_g, lamr)
         do k = kts, kte
           if (l_qr(k, i, j) .and. mvd_r(k, i, j).gt. d0r) then
             ef_ra = aerosol_collection_efficiency(real(mvd_r(k, i, j), kind=dp), &
@@ -5135,6 +5521,7 @@ module module_mp_tempo_main
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine aerosol_scavenging
 
 end module module_mp_tempo_main

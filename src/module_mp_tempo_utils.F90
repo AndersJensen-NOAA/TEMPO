@@ -11,6 +11,7 @@ module module_mp_tempo_utils
   contains
 
   subroutine get_constant_cloud_number(nz, land, nc)
+  !$acc routine seq
     !! returns land-specific value of cloud droplet number concentration
     !! when aerosol-aware = false if land = 1, else returns ocean-specific value
     !! Explicit-shape nc avoids per-call section-descriptor upload from acc routine seq.
@@ -149,6 +150,7 @@ module module_mp_tempo_utils
 
 
   subroutine snow_moments(rs, tc, smob, smoc, ns, smo0, smo1, smo2, smoe, smof, smog, smoz)
+  !$acc routine seq
     !! computes snow moments from
     !! [Field et al. (2005)](https://doi.org/10.1256/qj.04.134)
     ! smo0 = 0th moment
@@ -286,6 +288,7 @@ module module_mp_tempo_utils
 
 
   function calc_rslf(p, t) result(rslf)
+  !$acc routine seq
     !! calculates liquid saturation vapor mixing ratio
     real(wp), intent(in) :: p, t
     real(wp) :: esl, x
@@ -313,6 +316,7 @@ module module_mp_tempo_utils
 
 
   function calc_rsif(p, t) result(rsif)
+  !$acc routine seq
     !! calculates ice saturation vapor mixing ratio
     real(wp), intent(in) :: p, t
     real(wp) :: esi, x
@@ -335,6 +339,7 @@ module module_mp_tempo_utils
 
 
   function get_nuc(nc) result(nu_c)
+  !$acc routine seq
     !! returns nu_c for cloud water (values from 2-15)
     use module_mp_tempo_params, only : nu_c_scale
 
@@ -400,6 +405,7 @@ module module_mp_tempo_utils
         t_efrw(i,j) = max(0.0_dp, min(ef_rw, 0.95_dp))
       enddo
     enddo
+    !$acc update device(t_efrw)
   end subroutine compute_efrw
 
 
@@ -440,6 +446,7 @@ module module_mp_tempo_utils
         endif
       enddo
     enddo
+    !$acc update device(t_efsw)
   end subroutine compute_efsw
 
 
@@ -490,6 +497,7 @@ module module_mp_tempo_utils
         tni_iaus(i,j) = t2
       enddo
     enddo
+    !$acc update device(tpi_ide, tps_iaus, tni_iaus)
   end subroutine qi_aut_qs
 
 
@@ -527,6 +535,7 @@ module module_mp_tempo_utils
         enddo
       enddo
     enddo
+    !$acc update device(tpc_wev, tnc_wev)
   end subroutine compute_drop_evap
 
 

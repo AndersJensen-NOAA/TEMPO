@@ -300,6 +300,8 @@ module module_mp_tempo_driver
     integer :: i, j, k
 
     if (allocated(tempo_diags%rain_precip)) then
+      !$acc parallel
+      !$acc loop gang vector collapse(2)
       do j = jts, jte
         do i = its, ite
           tempo_diags%rain_precip(i,j) = 0._wp
@@ -311,18 +313,24 @@ module module_mp_tempo_driver
           tempo_diags%frz_rain_precip(i,j) = 0._wp
         enddo
       enddo
+      !$acc end parallel
     endif
 
     if (allocated(tempo_diags%max_hail_diameter_sfc)) then
+      !$acc parallel
+      !$acc loop gang vector collapse(2)
       do j = jts, jte
         do i = its, ite
           tempo_diags%max_hail_diameter_sfc(i,j) = 0._wp
           tempo_diags%max_hail_diameter_column(i,j) = 0._wp
         enddo
       enddo
+      !$acc end parallel
     endif
 
     if (allocated(tempo_diags%cloud_number_mixing_ratio)) then
+      !$acc parallel
+      !$acc loop gang vector collapse(3)
       do j = jts, jte
         do i = its, ite
           do k = kts, kte
@@ -330,9 +338,12 @@ module module_mp_tempo_driver
           enddo
         enddo
       enddo
+      !$acc end parallel
     endif
 
     if (allocated(tempo_diags%rain_med_vol_diam)) then
+      !$acc parallel
+      !$acc loop gang vector collapse(3)
       do j = jts, jte
         do i = its, ite
           do k = kts, kte
@@ -340,9 +351,12 @@ module module_mp_tempo_driver
           enddo
         enddo
       enddo
+      !$acc end parallel
     endif
 
     if (allocated(tempo_diags%graupel_med_vol_diam)) then
+      !$acc parallel
+      !$acc loop gang vector collapse(3)
       do j = jts, jte
         do i = its, ite
           do k = kts, kte
@@ -350,9 +364,12 @@ module module_mp_tempo_driver
           enddo
         enddo
       enddo
+      !$acc end parallel
     endif
 
     if (allocated(tempo_diags%refl10cm)) then
+      !$acc parallel
+      !$acc loop gang vector collapse(3)
       do j = jts, jte
         do i = its, ite
           do k = kts, kte
@@ -360,9 +377,12 @@ module module_mp_tempo_driver
           enddo
         enddo
       enddo
+      !$acc end parallel
     endif
 
     if (allocated(tempo_diags%re_cloud) .and. allocated(tempo_diags%re_ice) .and. allocated(tempo_diags%re_snow)) then
+      !$acc parallel
+      !$acc loop gang vector collapse(3)
       do j = jts, jte
         do i = its, ite
           do k = kts, kte
@@ -372,6 +392,7 @@ module module_mp_tempo_driver
           enddo
         enddo
       enddo
+      !$acc end parallel
     endif
   end subroutine tempo_run_reset_diags_device
 
@@ -423,6 +444,8 @@ module module_mp_tempo_driver
     integer :: i, j, k
 
     if (allocated(block_diags%rain_precip)) then
+      !$acc parallel
+      !$acc loop gang vector collapse(2)
       do j = 1, bj
         do i = 1, bi
           block_diags%rain_precip(i,j) = 0._wp
@@ -435,8 +458,11 @@ module module_mp_tempo_driver
           block_diags%frz_rain_precip(i,j) = 0._wp
         enddo
       enddo
+      !$acc end parallel
     endif
     if (allocated(block_diags%cloud_number_mixing_ratio)) then
+      !$acc parallel
+      !$acc loop gang vector collapse(3)
       do j = 1, bj
         do i = 1, bi
           do k = kts, kte
@@ -444,8 +470,11 @@ module module_mp_tempo_driver
           enddo
         enddo
       enddo
+      !$acc end parallel
     endif
     if (allocated(block_diags%rain_med_vol_diam)) then
+      !$acc parallel
+      !$acc loop gang vector collapse(3)
       do j = 1, bj
         do i = 1, bi
           do k = kts, kte
@@ -453,8 +482,11 @@ module module_mp_tempo_driver
           enddo
         enddo
       enddo
+      !$acc end parallel
     endif
     if (allocated(block_diags%graupel_med_vol_diam)) then
+      !$acc parallel
+      !$acc loop gang vector collapse(3)
       do j = 1, bj
         do i = 1, bi
           do k = kts, kte
@@ -462,8 +494,11 @@ module module_mp_tempo_driver
           enddo
         enddo
       enddo
+      !$acc end parallel
     endif
     if (allocated(block_diags%max_hail_diameter)) then
+      !$acc parallel
+      !$acc loop gang vector collapse(3)
       do j = 1, bj
         do i = 1, bi
           do k = kts, kte
@@ -471,8 +506,11 @@ module module_mp_tempo_driver
           enddo
         enddo
       enddo
+      !$acc end parallel
     endif
     if (allocated(block_diags%refl10cm)) then
+      !$acc parallel
+      !$acc loop gang vector collapse(3)
       do j = 1, bj
         do i = 1, bi
           do k = kts, kte
@@ -480,8 +518,11 @@ module module_mp_tempo_driver
           enddo
         enddo
       enddo
+      !$acc end parallel
     endif
     if (allocated(block_diags%re_cloud)) then
+      !$acc parallel
+      !$acc loop gang vector collapse(3)
       do j = 1, bj
         do i = 1, bi
           do k = kts, kte
@@ -491,6 +532,7 @@ module module_mp_tempo_driver
           enddo
         enddo
       enddo
+      !$acc end parallel
     endif
   end subroutine tempo_run_reset_block_diags
 
@@ -677,100 +719,144 @@ module module_mp_tempo_driver
         qcfrac_bl=qcfrac_bl, thten_bl=thten_bl, qvten_bl=qvten_bl, qcten_bl=qcten_bl, qiten_bl=qiten_bl, &
         thten_lwrad=thten_lwrad, thten_swrad=thten_swrad, kts=kts, kte=kte, its=its, ite=ite, jts=jts, jte=jte)
     endif
+    !$acc enter data create(t3d, p3d, qv3d, qc3d, qr3d, qi3d, qs3d, qg3d, ni3d, nr3d, w3d, dz3d)
 
     if (present(nc)) then
       if (xfer_arguments) then
+        !$acc enter data copyin(nc) create(nc3d)
       else
+        !$acc enter data create(nc3d)
       endif
     endif
     if (present(nwfa)) then
       if (xfer_arguments) then
+        !$acc enter data copyin(nwfa) create(nwfa3d)
       else
+        !$acc enter data create(nwfa3d)
       endif
     endif
     if (present(nifa)) then
       if (xfer_arguments) then
+        !$acc enter data copyin(nifa) create(nifa3d)
       else
+        !$acc enter data create(nifa3d)
       endif
     endif
     if (present(ng)) then
       if (xfer_arguments) then
+        !$acc enter data copyin(ng) create(ng3d)
       else
+        !$acc enter data create(ng3d)
       endif
     endif
     if (present(qb)) then
       if (xfer_arguments) then
+        !$acc enter data copyin(qb) create(qb3d)
       else
+        !$acc enter data create(qb3d)
       endif
     endif
     if (present(qcfrac)) then
       if (xfer_arguments) then
+        !$acc enter data copyin(qcfrac) create(qcfrac3d)
       else
+        !$acc enter data create(qcfrac3d)
       endif
     endif
     if (present(qifrac)) then
       if (xfer_arguments) then
+        !$acc enter data copyin(qifrac) create(qifrac3d)
       else
+        !$acc enter data create(qifrac3d)
       endif
     endif
     if (present(qc_bl)) then
       if (xfer_arguments) then
+        !$acc enter data copyin(qc_bl) create(qc_bl3d)
       else
+        !$acc enter data create(qc_bl3d)
       endif
     endif
     if (present(qcfrac_bl)) then
       if (xfer_arguments) then
+        !$acc enter data copyin(qcfrac_bl) create(qcfrac_bl3d)
       else
+        !$acc enter data create(qcfrac_bl3d)
       endif
     endif
     if (present(thten_bl)) then
       if (xfer_arguments) then
+        !$acc enter data copyin(thten_bl) create(thten_bl3d)
       else
+        !$acc enter data create(thten_bl3d)
       endif
     endif
     if (present(qvten_bl)) then
       if (xfer_arguments) then
+        !$acc enter data copyin(qvten_bl) create(qvten_bl3d)
       else
+        !$acc enter data create(qvten_bl3d)
       endif
     endif
     if (present(qcten_bl)) then
       if (xfer_arguments) then
+        !$acc enter data copyin(qcten_bl) create(qcten_bl3d)
       else
+        !$acc enter data create(qcten_bl3d)
       endif
     endif
     if (present(qiten_bl)) then
       if (xfer_arguments) then
+        !$acc enter data copyin(qiten_bl) create(qiten_bl3d)
       else
+        !$acc enter data create(qiten_bl3d)
       endif
     endif
     if (present(thten_lwrad)) then
       if (xfer_arguments) then
+        !$acc enter data copyin(thten_lwrad) create(thten_lwrad3d)
       else
+        !$acc enter data create(thten_lwrad3d)
       endif
     endif
     if (present(thten_swrad)) then
       if (xfer_arguments) then
+        !$acc enter data copyin(thten_swrad) create(thten_swrad3d)
       else
+        !$acc enter data create(thten_swrad3d)
       endif
     endif
 
     if (present(land_input)) then
       if (xfer_arguments) then
+        !$acc enter data copyin(land_input) create(land2d)
       else
+        !$acc enter data create(land2d)
       endif
     endif
 
+    !$acc enter data copyin(tempo_main_diags)
+    !$acc enter data create(tempo_main_diags%rain_precip, tempo_main_diags%cloud_precip, &
+    !$acc                   tempo_main_diags%ice_liquid_equiv_precip, tempo_main_diags%snow_liquid_equiv_precip, &
+    !$acc                   tempo_main_diags%graupel_liquid_equiv_precip, tempo_main_diags%hail_liquid_equiv_precip, tempo_main_diags%frozen_fraction, &
+    !$acc                   tempo_main_diags%frz_rain_precip)
     if (allocated(tempo_main_diags%cloud_number_mixing_ratio)) then
+      !$acc enter data create(tempo_main_diags%cloud_number_mixing_ratio)
     endif
     if (allocated(tempo_main_diags%rain_med_vol_diam)) then
+      !$acc enter data create(tempo_main_diags%rain_med_vol_diam)
     endif
     if (allocated(tempo_main_diags%graupel_med_vol_diam)) then
+      !$acc enter data create(tempo_main_diags%graupel_med_vol_diam)
     endif
     if (allocated(tempo_main_diags%max_hail_diameter)) then
+      !$acc enter data create(tempo_main_diags%max_hail_diameter)
     endif
     if (allocated(tempo_main_diags%refl10cm)) then
+      !$acc enter data create(tempo_main_diags%refl10cm)
     endif
     if (allocated(tempo_main_diags%re_cloud)) then
+      !$acc enter data create(tempo_main_diags%re_cloud, tempo_main_diags%re_ice, tempo_main_diags%re_snow)
     endif
     call nvtx_range_pop()
 
@@ -804,6 +890,8 @@ module module_mp_tempo_driver
 
           ! pack host sub-tile -> 1-based block workspace (the pack is the gather; optionals guarded)
           call nvtx_range_push('tempo_run_pack_host_workspace')
+          !$acc parallel
+          !$acc loop gang vector collapse(3)
           do jj = 1, bj
             do ii = 1, bi
               do k = kts, kte
@@ -837,12 +925,16 @@ module module_mp_tempo_driver
               enddo
             enddo
           enddo
+          !$acc end parallel
           if (present(land_input)) then
+            !$acc parallel
+            !$acc loop gang vector collapse(2)
             do jj = 1, bj
               do ii = 1, bi
                 land2d(ii,jj) = land_input(i0+ii-1,j0+jj-1)
               enddo
             enddo
+            !$acc end parallel
           endif
           call nvtx_range_pop()
 
@@ -863,6 +955,8 @@ module module_mp_tempo_driver
           ! Split on use_temperature so the kernel only touches device-mapped fields (t XOR th,pii).
           call nvtx_range_push('tempo_run_unpack_host_workspace')
           if (use_temperature) then
+            !$acc parallel
+            !$acc loop gang vector collapse(3)
             do jj = 1, bj
               do ii = 1, bi
                 do k = kts, kte
@@ -887,7 +981,10 @@ module module_mp_tempo_driver
                 enddo
               enddo
             enddo
+            !$acc end parallel
           else
+            !$acc parallel
+            !$acc loop gang vector collapse(3)
             do jj = 1, bj
               do ii = 1, bi
                 do k = kts, kte
@@ -912,12 +1009,15 @@ module module_mp_tempo_driver
                 enddo
               enddo
             enddo
+            !$acc end parallel
           endif
           call nvtx_range_pop()
 
           ! scatter the per-block diagnostics straight into tempo_diags at absolute positions
           call nvtx_range_push('tempo_run_copy_driver_diags')
           if (allocated(tempo_diags%rain_precip)) then
+            !$acc parallel
+            !$acc loop gang vector collapse(2)
             do jj = 1, bj
               do ii = 1, bi
                 tempo_diags%rain_precip(i0+ii-1,j0+jj-1)                 = tempo_main_diags%rain_precip(ii,jj)
@@ -929,9 +1029,12 @@ module module_mp_tempo_driver
                 tempo_diags%frz_rain_precip(i0+ii-1,j0+jj-1)            = tempo_main_diags%frz_rain_precip(ii,jj)
               enddo
             enddo
+            !$acc end parallel
           endif
 
           if (allocated(tempo_diags%cloud_number_mixing_ratio) .and. allocated(tempo_main_diags%cloud_number_mixing_ratio)) then
+            !$acc parallel
+            !$acc loop gang vector collapse(3)
             do jj = 1, bj
               do ii = 1, bi
                 do k = kts, kte
@@ -939,8 +1042,11 @@ module module_mp_tempo_driver
                 enddo
               enddo
             enddo
+            !$acc end parallel
           endif
           if (allocated(tempo_diags%rain_med_vol_diam) .and. allocated(tempo_main_diags%rain_med_vol_diam)) then
+            !$acc parallel
+            !$acc loop gang vector collapse(3)
             do jj = 1, bj
               do ii = 1, bi
                 do k = kts, kte
@@ -948,8 +1054,11 @@ module module_mp_tempo_driver
                 enddo
               enddo
             enddo
+            !$acc end parallel
           endif
           if (allocated(tempo_diags%graupel_med_vol_diam) .and. allocated(tempo_main_diags%graupel_med_vol_diam)) then
+            !$acc parallel
+            !$acc loop gang vector collapse(3)
             do jj = 1, bj
               do ii = 1, bi
                 do k = kts, kte
@@ -957,8 +1066,11 @@ module module_mp_tempo_driver
                 enddo
               enddo
             enddo
+            !$acc end parallel
           endif
           if (allocated(tempo_diags%re_cloud) .and. allocated(tempo_main_diags%re_cloud)) then
+            !$acc parallel
+            !$acc loop gang vector collapse(3)
             do jj = 1, bj
               do ii = 1, bi
                 do k = kts, kte
@@ -968,8 +1080,11 @@ module module_mp_tempo_driver
                 enddo
               enddo
             enddo
+            !$acc end parallel
           endif
           if (allocated(tempo_diags%refl10cm) .and. allocated(tempo_main_diags%refl10cm)) then
+            !$acc parallel
+            !$acc loop gang vector collapse(3)
             do jj = 1, bj
               do ii = 1, bi
                 do k = kts, kte
@@ -977,19 +1092,24 @@ module module_mp_tempo_driver
                 enddo
               enddo
             enddo
+            !$acc end parallel
           endif
           if (allocated(tempo_diags%max_hail_diameter_sfc) .and. allocated(tempo_diags%max_hail_diameter_column) &
               .and. allocated(tempo_main_diags%max_hail_diameter)) then
+            !$acc parallel
+            !$acc loop gang vector collapse(2) private(hail_col_max)
             do jj = 1, bj
               do ii = 1, bi
                 tempo_diags%max_hail_diameter_sfc(i0+ii-1,j0+jj-1) = tempo_main_diags%max_hail_diameter(kts,ii,jj)
                 hail_col_max = tempo_main_diags%max_hail_diameter(kts,ii,jj)
+                !$acc loop seq
                 do kk = kts + 1, kte
                   hail_col_max = max(hail_col_max, tempo_main_diags%max_hail_diameter(kk,ii,jj))
                 enddo
                 tempo_diags%max_hail_diameter_column(i0+ii-1,j0+jj-1) = hail_col_max
               enddo
             enddo
+            !$acc end parallel
           endif
           call nvtx_range_pop()
         enddo
@@ -1006,84 +1126,128 @@ module module_mp_tempo_driver
     call nvtx_range_push('tempo_run_exit_data')
 
     if (allocated(tempo_main_diags%re_cloud)) then
+      !$acc exit data delete(tempo_main_diags%re_cloud, tempo_main_diags%re_ice, tempo_main_diags%re_snow)
     endif
     if (allocated(tempo_main_diags%refl10cm)) then
+      !$acc exit data delete(tempo_main_diags%refl10cm)
     endif
     if (allocated(tempo_main_diags%max_hail_diameter)) then
+      !$acc exit data delete(tempo_main_diags%max_hail_diameter)
     endif
     if (allocated(tempo_main_diags%graupel_med_vol_diam)) then
+      !$acc exit data delete(tempo_main_diags%graupel_med_vol_diam)
     endif
     if (allocated(tempo_main_diags%rain_med_vol_diam)) then
+      !$acc exit data delete(tempo_main_diags%rain_med_vol_diam)
     endif
     if (allocated(tempo_main_diags%cloud_number_mixing_ratio)) then
+      !$acc exit data delete(tempo_main_diags%cloud_number_mixing_ratio)
     endif
+    !$acc exit data delete(tempo_main_diags%rain_precip, tempo_main_diags%cloud_precip, &
+    !$acc                  tempo_main_diags%ice_liquid_equiv_precip, tempo_main_diags%snow_liquid_equiv_precip, &
+    !$acc                  tempo_main_diags%graupel_liquid_equiv_precip, tempo_main_diags%hail_liquid_equiv_precip, tempo_main_diags%frozen_fraction, &
+    !$acc                  tempo_main_diags%frz_rain_precip)
+    !$acc exit data delete(tempo_main_diags)
 
     if (present(thten_swrad)) then
+      !$acc exit data delete(thten_swrad3d)
       if (xfer_arguments) then
+        !$acc exit data delete(thten_swrad)
       endif
     endif
     if (present(thten_lwrad)) then
+      !$acc exit data delete(thten_lwrad3d)
       if (xfer_arguments) then
+        !$acc exit data delete(thten_lwrad)
       endif
     endif
     if (present(qiten_bl)) then
+      !$acc exit data delete(qiten_bl3d)
       if (xfer_arguments) then
+        !$acc exit data delete(qiten_bl)
       endif
     endif
     if (present(qcten_bl)) then
+      !$acc exit data delete(qcten_bl3d)
       if (xfer_arguments) then
+        !$acc exit data delete(qcten_bl)
       endif
     endif
     if (present(qvten_bl)) then
+      !$acc exit data delete(qvten_bl3d)
       if (xfer_arguments) then
+        !$acc exit data delete(qvten_bl)
       endif
     endif
     if (present(thten_bl)) then
+      !$acc exit data delete(thten_bl3d)
       if (xfer_arguments) then
+        !$acc exit data delete(thten_bl)
       endif
     endif
     if (present(qcfrac_bl)) then
+      !$acc exit data delete(qcfrac_bl3d)
       if (xfer_arguments) then
+        !$acc exit data delete(qcfrac_bl)
       endif
     endif
     if (present(qc_bl)) then
+      !$acc exit data delete(qc_bl3d)
       if (xfer_arguments) then
+        !$acc exit data delete(qc_bl)
       endif
     endif
     if (present(qifrac)) then
+      !$acc exit data delete(qifrac3d)
       if (xfer_arguments) then
+        !$acc exit data copyout(qifrac)
       endif
     endif
     if (present(qcfrac)) then
+      !$acc exit data delete(qcfrac3d)
       if (xfer_arguments) then
+        !$acc exit data copyout(qcfrac)
       endif
     endif
     if (present(qb)) then
+      !$acc exit data delete(qb3d)
       if (xfer_arguments) then
+        !$acc exit data copyout(qb)
       endif
     endif
     if (present(ng)) then
+      !$acc exit data delete(ng3d)
       if (xfer_arguments) then
+        !$acc exit data copyout(ng)
       endif
     endif
     if (present(nifa)) then
+      !$acc exit data delete(nifa3d)
       if (xfer_arguments) then
+        !$acc exit data copyout(nifa)
       endif
     endif
     if (present(nwfa)) then
+      !$acc exit data delete(nwfa3d)
       if (xfer_arguments) then
+        !$acc exit data copyout(nwfa)
       endif
     endif
     if (present(nc)) then
+      !$acc exit data delete(nc3d)
       if (xfer_arguments) then
+        !$acc exit data copyout(nc)
       endif
     endif
 
     if (present(land_input)) then
+      !$acc exit data delete(land2d)
       if (xfer_arguments) then
+        !$acc exit data delete(land_input)
       endif
     endif
 
+    !$acc exit data delete(t3d, p3d, qv3d, qc3d, qr3d, qi3d, qs3d, qg3d, ni3d, nr3d, w3d, dz3d)
 
     if (xfer_arguments) then
       call tempo_run_exit_data(tempo_cfgs, tempo_diags, use_temperature, &
@@ -1120,53 +1284,82 @@ module module_mp_tempo_driver
 
     call tempo_run_setup_diags(tempo_cfgs, tempo_diags, kts, kte, its, ite, jts, jte)
 
+    !$acc enter data copyin(tempo_cfgs)
+    !$acc enter data copyin(p, w, dz) copyin(qv, qc, qr, qi, qs, qg, ni, nr)
     if (use_temperature) then
+      !$acc enter data copyin(t)
     else
+      !$acc enter data copyin(th) copyin(pii)
     endif
     if (present(nc)) then
+      !$acc enter data copyin(nc)
     endif
     if (present(nwfa)) then
+      !$acc enter data copyin(nwfa)
     endif
     if (present(nifa)) then
+      !$acc enter data copyin(nifa)
     endif
     if (present(ng)) then
+      !$acc enter data copyin(ng)
     endif
     if (present(qb)) then
+      !$acc enter data copyin(qb)
     endif
     if (present(qcfrac)) then
+      !$acc enter data copyin(qcfrac)
     endif
     if (present(qifrac)) then
+      !$acc enter data copyin(qifrac)
     endif
     if (present(qc_bl)) then
+      !$acc enter data copyin(qc_bl)
     endif
     if (present(qcfrac_bl)) then
+      !$acc enter data copyin(qcfrac_bl)
     endif
     if (present(thten_bl)) then
+      !$acc enter data copyin(thten_bl)
     endif
     if (present(qvten_bl)) then
+      !$acc enter data copyin(qvten_bl)
     endif
     if (present(qcten_bl)) then
+      !$acc enter data copyin(qcten_bl)
     endif
     if (present(qiten_bl)) then
+      !$acc enter data copyin(qiten_bl)
     endif
     if (present(thten_lwrad)) then
+      !$acc enter data copyin(thten_lwrad)
     endif
     if (present(thten_swrad)) then
+      !$acc enter data copyin(thten_swrad)
     endif
 
+    !$acc enter data copyin(tempo_diags)
     if (allocated(tempo_diags%rain_precip)) then
+      !$acc enter data create(tempo_diags%rain_precip, tempo_diags%cloud_precip, tempo_diags%ice_liquid_equiv_precip, &
+      !$acc            tempo_diags%snow_liquid_equiv_precip, tempo_diags%graupel_liquid_equiv_precip, &
+      !$acc            tempo_diags%frozen_fraction, tempo_diags%frz_rain_precip)
     endif
     if (allocated(tempo_diags%cloud_number_mixing_ratio)) then
+      !$acc enter data create(tempo_diags%cloud_number_mixing_ratio)
     endif
     if (allocated(tempo_diags%rain_med_vol_diam)) then
+      !$acc enter data create(tempo_diags%rain_med_vol_diam)
     endif
     if (allocated(tempo_diags%graupel_med_vol_diam)) then
+      !$acc enter data create(tempo_diags%graupel_med_vol_diam)
     endif
     if (allocated(tempo_diags%refl10cm)) then
+      !$acc enter data create(tempo_diags%refl10cm)
     endif
     if (allocated(tempo_diags%re_cloud)) then
+      !$acc enter data create(tempo_diags%re_cloud, tempo_diags%re_ice, tempo_diags%re_snow)
     endif
     if (allocated(tempo_diags%max_hail_diameter_sfc)) then
+      !$acc enter data create(tempo_diags%max_hail_diameter_sfc, tempo_diags%max_hail_diameter_column)
     endif
     call tempo_run_reset_diags_device(tempo_diags, kts, kte, its, ite, jts, jte)
   end subroutine tempo_run_enter_data
@@ -1193,71 +1386,109 @@ module module_mp_tempo_driver
     real(wp), dimension(:,:,:), intent(in), optional :: thten_lwrad, thten_swrad
 
     if (allocated(tempo_diags%max_hail_diameter_sfc)) then
+      !$acc exit data copyout(tempo_diags%max_hail_diameter_sfc, tempo_diags%max_hail_diameter_column)
     endif
     if (allocated(tempo_diags%re_cloud)) then
+      !$acc exit data copyout(tempo_diags%re_cloud, tempo_diags%re_ice, tempo_diags%re_snow)
     endif
     if (allocated(tempo_diags%refl10cm)) then
+      !$acc exit data copyout(tempo_diags%refl10cm)
     endif
     if (allocated(tempo_diags%graupel_med_vol_diam)) then
+      !$acc exit data copyout(tempo_diags%graupel_med_vol_diam)
     endif
     if (allocated(tempo_diags%rain_med_vol_diam)) then
+      !$acc exit data copyout(tempo_diags%rain_med_vol_diam)
     endif
     if (allocated(tempo_diags%cloud_number_mixing_ratio)) then
+      !$acc exit data copyout(tempo_diags%cloud_number_mixing_ratio)
     endif
     if (allocated(tempo_diags%rain_precip)) then
+      !$acc exit data copyout(tempo_diags%rain_precip, tempo_diags%cloud_precip, tempo_diags%ice_liquid_equiv_precip, &
+      !$acc               tempo_diags%snow_liquid_equiv_precip, tempo_diags%graupel_liquid_equiv_precip, &
+      !$acc               tempo_diags%frozen_fraction, tempo_diags%frz_rain_precip)
     endif
+    !$acc exit data delete(tempo_diags)
 
     if (present(thten_swrad)) then
+      !$acc exit data delete(thten_swrad)
     endif
     if (present(thten_lwrad)) then
+      !$acc exit data delete(thten_lwrad)
     endif
     if (present(qiten_bl)) then
+      !$acc exit data delete(qiten_bl)
     endif
     if (present(qcten_bl)) then
+      !$acc exit data delete(qcten_bl)
     endif
     if (present(qvten_bl)) then
+      !$acc exit data delete(qvten_bl)
     endif
     if (present(thten_bl)) then
+      !$acc exit data delete(thten_bl)
     endif
     if (present(qcfrac_bl)) then
+      !$acc exit data delete(qcfrac_bl)
     endif
     if (present(qc_bl)) then
+      !$acc exit data delete(qc_bl)
     endif
     if (present(qifrac)) then
+      !$acc exit data copyout(qifrac)
     endif
     if (present(qcfrac)) then
+      !$acc exit data copyout(qcfrac)
     endif
     if (present(qb)) then
+      !$acc exit data copyout(qb)
     endif
     if (present(ng)) then
+      !$acc exit data copyout(ng)
     endif
     if (present(nifa)) then
+      !$acc exit data copyout(nifa)
     endif
     if (present(nwfa)) then
+      !$acc exit data copyout(nwfa)
     endif
     if (present(nc)) then
+      !$acc exit data copyout(nc)
     endif
     if (use_temperature) then
+      !$acc exit data copyout(t)
     else
+      !$acc exit data copyout(th) delete(pii)
     endif
+    !$acc exit data copyout(qv, qc, qr, qi, qs, qg, ni, nr) delete(p, w, dz)
+    !$acc exit data delete(tempo_cfgs)
   end subroutine tempo_run_exit_data
 
 
   subroutine tempo_run_sync_host_diags(tempo_diags)
     type(ty_tempo_driver_diags), intent(inout) :: tempo_diags
     if (allocated(tempo_diags%max_hail_diameter_sfc)) then
+      !$acc update host(tempo_diags%max_hail_diameter_sfc, tempo_diags%max_hail_diameter_column)
     endif
     if (allocated(tempo_diags%re_cloud)) then
+      !$acc update host(tempo_diags%re_cloud, tempo_diags%re_ice, tempo_diags%re_snow)
     endif
     if (allocated(tempo_diags%refl10cm)) then
+      !$acc update host(tempo_diags%refl10cm)
     endif
     if (allocated(tempo_diags%graupel_med_vol_diam)) then
+      !$acc update host(tempo_diags%graupel_med_vol_diam)
     endif
     if (allocated(tempo_diags%rain_med_vol_diam)) then
+      !$acc update host(tempo_diags%rain_med_vol_diam)
     endif
     if (allocated(tempo_diags%cloud_number_mixing_ratio)) then
+      !$acc update host(tempo_diags%cloud_number_mixing_ratio)
     endif
     if (allocated(tempo_diags%rain_precip)) then
+      !$acc update host(tempo_diags%rain_precip, tempo_diags%cloud_precip, tempo_diags%ice_liquid_equiv_precip, &
+      !$acc            tempo_diags%snow_liquid_equiv_precip, tempo_diags%graupel_liquid_equiv_precip, &
+      !$acc            tempo_diags%frozen_fraction, tempo_diags%frz_rain_precip)
     endif
   end subroutine tempo_run_sync_host_diags
 
@@ -1269,20 +1500,28 @@ module module_mp_tempo_driver
     real(wp), dimension(:,:,:), intent(inout), optional :: nc, nwfa, nifa, ng, qb
     if (use_temperature) then
       if (present(t)) then
+        !$acc update host(t)
       endif
     else
       if (present(th)) then
+        !$acc update host(th)
       endif
     endif
+    !$acc update host(qv, qc, qr, qi, qs, qg, ni, nr)
     if (present(nc)) then
+      !$acc update host(nc)
     endif
     if (present(nwfa)) then
+      !$acc update host(nwfa)
     endif
     if (present(nifa)) then
+      !$acc update host(nifa)
     endif
     if (present(ng)) then
+      !$acc update host(ng)
     endif
     if (present(qb)) then
+      !$acc update host(qb)
     endif
   end subroutine tempo_run_sync_host_fields
 
@@ -1357,6 +1596,7 @@ module module_mp_tempo_driver
     close(unit=mp_unit)
 
     !! push freezewater tables to device (host read; no managed memory)
+    !$acc update device(tpi_qrfz, tni_qrfz, tpg_qrfz, tnr_qrfz, tpi_qcfz, tni_qcfz)
   end subroutine read_table_freezewater
 
 
@@ -1406,6 +1646,9 @@ module module_mp_tempo_driver
     close(unit=mp_unit)
 
     !! push rain-snow collection tables to device (host read; no managed memory)
+    !$acc update device(tcs_racs1, tmr_racs1, tcs_racs2, tmr_racs2, &
+    !$acc               tcr_sacr1, tms_sacr1, tcr_sacr2, tms_sacr2, &
+    !$acc               tnr_racs1, tnr_racs2, tnr_sacr1, tnr_sacr2)
   end subroutine read_table_qr_acr_qs
 
 
@@ -1447,6 +1690,7 @@ module module_mp_tempo_driver
     close(unit=mp_unit)
 
     !! push rain-graupel collection tables to device (host read; no managed memory)
+    !$acc update device(tcg_racg, tmr_racg, tcr_gacr, tnr_racg, tnr_gacr)
   end subroutine read_table_qr_acr_qg
 
 
@@ -1485,6 +1729,7 @@ module module_mp_tempo_driver
 
     read(mp_unit) tnccn_act
     close(unit=mp_unit)
+    !$acc update device(tnccn_act)
   end subroutine read_table_ccn
 
 

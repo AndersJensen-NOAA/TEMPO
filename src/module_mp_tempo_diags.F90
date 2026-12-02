@@ -57,6 +57,8 @@ module module_mp_tempo_diags
 
     use_cmp = present(column_mp_active)
 
+    !$acc parallel
+    !$acc loop gang vector collapse(2) private(smob, smoc, tc0, nu_c, compute_col)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         compute_col = .true.
@@ -64,6 +66,7 @@ module module_mp_tempo_diags
           if (.not. column_mp_active(i, j)) compute_col = .false.
         endif
         if (compute_col) then
+          !$acc loop seq
           do k = kts, kte
             re_qc(k, i, j) = 0._wp
             re_qi(k, i, j) = 0._wp
@@ -91,6 +94,7 @@ module module_mp_tempo_diags
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine effective_radius
 
 
@@ -119,6 +123,8 @@ module module_mp_tempo_diags
 
     use_cmp = present(column_mp_active)
 
+    !$acc parallel
+    !$acc loop gang vector collapse(2) private(ze_rain, ze_snow, ze_graupel, ze_hail, k_melt, n0_r, lamr, n0_g, n0_h, compute_col)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         compute_col = .true.
@@ -136,6 +142,7 @@ module module_mp_tempo_diags
           k_melt = find_melting_level(kts, kte, temp(kts:kte, i, j), l_qr(kts:kte, i, j), l_qs(kts:kte, i, j), l_qg(kts:kte, i, j))
         endif
 
+        !$acc loop seq
         do k = kte, kts, -1
           dbz(k, i, j) = -35._wp
 
@@ -175,10 +182,12 @@ module module_mp_tempo_diags
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine reflectivity_10cm
 
 
   function find_melting_level(kts, kte, temp, l_qr, l_qs, l_qg) result(k_melt)
+  !$acc routine seq
     !! finds the melting level (explicit vertical bounds kts:kte; matches column slice from reflectivity_10cm)
 
     integer, intent(in) :: kts, kte
@@ -198,6 +207,7 @@ module module_mp_tempo_diags
 
   
   function complex_water_ray(lambda, t) result(refractive_index)
+  !$acc routine seq
     !! complex refractive index of water
     !! from [Ray (1972)](https://doi.org/10.1364/AO.11.001836)
     !! calculated as function of temperature t [Celsius] (valid from -10 to 30)
@@ -228,6 +238,7 @@ module module_mp_tempo_diags
 
 
   function complex_ice_maetzler(lambda, t) result(refractive_index)
+  !$acc routine seq
     !! complex refractive index of ice from
     !! [Maetzler (1998)](https://doi.org/10.1007/978-94-011-5252-5_10)
     !! calculated as function of temperature t [Celsius] (valid from -250 to 0)
@@ -257,6 +268,7 @@ module module_mp_tempo_diags
 
 
   function reflectivity_from_melting_graupel(rg, ng, ilamg, idx, rr) result(ze_graupel)
+  !$acc routine seq
     !! calculates radar reflectivity from melting graupel using binned approach
     !!
     !! original credit: Ulrich Blahak and G. Thompson
@@ -306,6 +318,7 @@ module module_mp_tempo_diags
 
 
   function reflectivity_from_melting_snow(rs, smob, smoc, rr) result(ze_snow)
+  !$acc routine seq
     !! calculates radar reflectivity from melting snow using binned approach
     !!
     !! original credit: Ulrich Blahak and G. Thompson
@@ -359,6 +372,7 @@ module module_mp_tempo_diags
 
   subroutine rayleigh_soak_wetgraupel(x_g, a_geo, b_geo, fmelt, lambda_radar, &
     meltratio_outside, m_w, m_i, backscatter)
+  !$acc routine seq
     !! calculates backscatter cross section of wet snow or graupel
     !! using Maxwell-Garnett mixing formula and Rayleigh approximation
     !!
@@ -466,6 +480,8 @@ module module_mp_tempo_diags
     use_cmp = present(column_mp_active)
     use_idx = present(idx)
 
+    !$acc parallel
+    !$acc loop gang vector collapse(2) private(lamg, n0_g, sum_nh, sum_t, f_d, hail_max, ibin, compute_col, dense_enough)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         compute_col = .true.
@@ -473,6 +489,7 @@ module module_mp_tempo_diags
           if (.not. column_mp_active(i, j)) compute_col = .false.
         endif
         if (compute_col) then
+          !$acc loop seq
           do k = kts, kte
             max_hail_diameter(k, i, j) = 0._wp
             if (rg(k, i, j)/rho(k, i, j) >= 1.e-6_wp) then
@@ -505,6 +522,7 @@ module module_mp_tempo_diags
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine max_hail_diam
 
 
@@ -524,6 +542,8 @@ module module_mp_tempo_diags
     use_cmp = present(column_mp_active)
     use_cloud = present(cloud_precip)
 
+    !$acc parallel
+    !$acc loop gang vector collapse(2) private(compute_col)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         frz_rain(i, j) = 0._wp
@@ -541,6 +561,7 @@ module module_mp_tempo_diags
         endif
       enddo
     enddo
+    !$acc end parallel
   end subroutine freezing_rain
 
 end module module_mp_tempo_diags
