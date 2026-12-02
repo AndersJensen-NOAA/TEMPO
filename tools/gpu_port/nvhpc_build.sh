@@ -7,10 +7,16 @@
 #   module load nvhpc            # check the name with: module avail nvhpc
 #   tools/gpu_port/nvhpc_build.sh [build_dir]
 #
-#   build_dir  where the two builds go (default: <repo>/build_nvhpc);
-#              rebuilt from scratch on every call
+#   build_dir  where the two builds go (default: <repo>/build_nvhpc, or
+#              <repo>/build_pr40 with SOURCE=pr40); rebuilt from scratch on every call
 #
 # Environment (defaults in brackets):
+#   SOURCE    what to build [WORKTREE]:
+#               WORKTREE  this clone as it is on disk (the port)
+#               pr40      NCAR/TEMPO PR 40 as submitted (da72bb2, fetched from
+#                         GitHub if missing) plus pr40_cpu_bfb_fixes.patch, which
+#                         it needs to compile; for comparing GPU speed with the port
+#               <rev>     any git revision of this clone
 #   FC        Fortran compiler [nvfortran]
 #   GPU_ARCH  -gpu= target; login nodes have no GPU, so it must be given [cc90 = H100]
 #   OPT       optimization [-O2]
@@ -28,7 +34,9 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(git -C "$here" rev-parse --show-toplevel)
-build=$(realpath -m "${1:-$repo/build_nvhpc}")
+SOURCE=${SOURCE:-WORKTREE}
+if [ "$SOURCE" = pr40 ]; then default_dir=build_pr40; else default_dir=build_nvhpc; fi
+build=$(realpath -m "${1:-$repo/$default_dir}")
 FC=${FC:-nvfortran}
 GPU_ARCH=${GPU_ARCH:-cc90}
 OPT=${OPT:--O2}
@@ -56,10 +64,28 @@ else
   done
 fi
 echo "$tables" > "$build/TABLES_DIR"
+cp "$here/bfb_compare.py" "$build/"
+
+rev=; patch_file=
+case $SOURCE in
+  WORKTREE) ;;
+  pr40)
+    rev=da72bb2
+    patch_file=$here/pr40_cpu_bfb_fixes.patch
+    if ! git -C "$repo" cat-file -e "$rev^{commit}" 2> /dev/null; then
+      echo "fetching NCAR/TEMPO PR 40"
+      git -C "$repo" fetch -q --no-tags https://github.com/NCAR/TEMPO.git pull/40/head
+    fi ;;
+  *) rev=$SOURCE ;;
+esac
 
 {
-  echo "source: $(git -C "$repo" log -1 --format='%h %s')"
-  if [ -n "$(git -C "$repo" status --porcelain --untracked-files=no)" ]; then echo "  (plus uncommitted changes)"; fi
+  if [ -z "$rev" ]; then
+    echo "source: working tree of $(git -C "$repo" log -1 --format='%h %s')"
+    if [ -n "$(git -C "$repo" status --porcelain --untracked-files=no)" ]; then echo "  (plus uncommitted changes)"; fi
+  else
+    echo "source: $(git -C "$repo" log -1 --format='%h %s' "$rev")${patch_file:+ + $(basename "$patch_file")}"
+  fi
   echo "compiler: $("$FC" --version | grep -m1 .)"
   echo "date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 } > "$build/INFO"
@@ -70,9 +96,14 @@ if [ "$NVTX" = 1 ]; then nvtx_def=-DTEMPO_NVTX_RANGES; nvtx_lib=-lnvhpcwrapnvtx;
 for variant in cpu gpu; do
   dir=$build/$variant
   mkdir -p "$dir"
-  # tracked and untracked source files, but not the build directory itself
-  git -C "$repo" ls-files -co --exclude-standard -z -- . ":(exclude)$build_rel" | \
-    (cd "$repo" && xargs -0 cp --parents -t "$dir")
+  if [ -z "$rev" ]; then
+    # tracked and untracked source files, but not the build directory itself
+    git -C "$repo" ls-files -co --exclude-standard -z -- . ":(exclude)$build_rel" | \
+      (cd "$repo" && xargs -0 cp --parents -t "$dir")
+  else
+    git -C "$repo" archive "$rev" | tar -x -C "$dir"
+    if [ -n "$patch_file" ]; then (cd "$dir" && git apply "$patch_file"); fi
+  fi
   sed -E -i 's/([0-9]*)(ES|E)[0-9]+\.[0-9]+(E[0-9]+)?/\1ES26.17E3/g' "$dir/test/tests.F90"
 
   acc=; if [ "$variant" = gpu ]; then acc=$ACC_FLAGS; fi
@@ -84,9 +115,14 @@ for variant in cpu gpu; do
     make tempo_tests install -f Makefile.gfortran fc="$FC" \
       fcflags="-c $fflags $MODFLAG ./src" ld="$FC $fflags $nvtx_lib" > build.log 2>&1 \
       || { tail -40 build.log; echo "error: $variant build failed, see $dir/build.log" >&2; exit 1; }
-    "$FC" $fflags -DTEMPO_HAS_STRIDE -DTEMPO_HAS_HAIL -I src \
-      tools/gpu_port/multicolumn_check.F90 libtempo.a $nvtx_lib -o multicolumn_check >> build.log 2>&1 \
-      || { tail -40 build.log; echo "error: $variant multicolumn_check build failed" >&2; exit 1; }
+    # multicolumn_check needs the v3.3.0 interface (land_input); PR 40 predates it
+    if grep -q 'land_input' src/module_mp_tempo_driver.F90; then
+      mc_defs=-DTEMPO_HAS_STRIDE
+      grep -q 'hailhyperaware_flag' src/module_mp_tempo_driver.F90 && mc_defs="$mc_defs -DTEMPO_HAS_HAIL"
+      "$FC" $fflags $mc_defs -I src "$here/multicolumn_check.F90" libtempo.a $nvtx_lib \
+        -o multicolumn_check >> build.log 2>&1 \
+        || { tail -40 build.log; echo "error: $variant multicolumn_check build failed" >&2; exit 1; }
+    fi
   )
 done
 

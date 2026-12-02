@@ -31,7 +31,7 @@ NCOLS=${NCOLS:-10}
 NCOLS_GPU_BIG=${NCOLS_GPU_BIG:-40}
 [ -x "$build/gpu/rundir_tests/run_tempo_tests" ] || { echo "error: no build in $build; run nvhpc_build.sh first" >&2; exit 1; }
 tables=$(cat "$build/TABLES_DIR")
-compare=$build/cpu/tools/gpu_port/bfb_compare.py
+compare=$build/bfb_compare.py
 results=$build/results.${SLURM_JOB_ID:-local}
 mkdir -p "$results"
 
@@ -73,6 +73,9 @@ run gpu gpu_c${NCOLS}_s1 -c "$NCOLS" -s 1
 if [ "$NCOLS_GPU_BIG" -gt 0 ]; then run gpu gpu_c$NCOLS_GPU_BIG -c "$NCOLS_GPU_BIG"; fi
 
 for variant in cpu gpu; do
+  if [ ! -x "$build/$variant/multicolumn_check" ]; then
+    echo "--- $variant multicolumn_check: not built (needs the v3.3.0 interface)"; continue
+  fi
   rd=$build/$variant/run_multicolumn
   rm -rf "$rd"; mkdir -p "$rd"
   for f in "$tables"/*; do ln -s "$f" "$rd/"; done
@@ -98,7 +101,9 @@ cmpr "GPU, 1 column vs tile" gpu_c1 gpu_c$NCOLS 3
 cmpr "GPU, whole tile vs one column per block" gpu_c$NCOLS gpu_c${NCOLS}_s1 3
 echo "Expected small differences (GPU math, fused multiply-add): CPU vs GPU."
 cmpr "CPU vs GPU" cpu_c1 gpu_c1 60
-if cmp -s "$build/cpu/run_multicolumn/mc_state.bin" "$build/gpu/run_multicolumn/mc_state.bin"; then
+if [ ! -f "$build/gpu/run_multicolumn/mc_state.bin" ]; then
+  :
+elif cmp -s "$build/cpu/run_multicolumn/mc_state.bin" "$build/gpu/run_multicolumn/mc_state.bin"; then
   echo "--- multicolumn_check state: CPU and GPU identical"
 else
   echo "--- multicolumn_check state: CPU and GPU differ (expected at rounding level)"

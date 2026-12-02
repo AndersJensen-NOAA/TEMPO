@@ -14,3 +14,4 @@ docs/
 
 # GPU test builds (tools/gpu_port/nvhpc_build.sh)
 build_nvhpc/
+build_pr40/

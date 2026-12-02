@@ -101,6 +101,29 @@ The job's output file (`tempo_gpu.<job id>.out`) has the summary:
   (`NCOLS_GPU_BIG`, default 40). `NVCOMPILER_ACC_TIME=1` adds a per-kernel
   GPU time summary at the end of each GPU run's log.
 
+### PR 40 as submitted, for comparison
+
+`SOURCE=pr40` builds NCAR/TEMPO PR 40 (`da72bb2`, fetched from GitHub if
+missing) with `pr40_cpu_bfb_fixes.patch`, which it needs to compile, into
+`build_pr40`. The same job runs it, without the multi-column check (PR 40
+predates `land_input`). Then compare the times test by test:
+
+```bash
+SOURCE=pr40 tools/gpu_port/nvhpc_build.sh
+sbatch -A <account> -p u1-h100 -q gpu --gpus=h100:1 \
+  --export=ALL,BUILD_DIR=$PWD/build_pr40 tools/gpu_port/nvhpc_run.job
+tools/gpu_port/compare_times.py build_nvhpc/results.<job>/gpu_c40/run.log \
+  build_pr40/results.<job>/gpu_c40/run.log
+```
+
+PR 40 runs 25 of the port's tests (52 output files instead of 122), so
+compare those, not the totals. Expect the port to be slower where rc.1's
+physics does more than PR 40's base: on CPU, rc.1 itself takes about 1.4
+times as long as `2856696` in the graupel sedimentation tests, and the port
+vs PR 40 shows the same ratio (gfortran 14 `-O2`, one column). A larger
+GPU-only ratio would point to the port. PR 40's outputs come from older
+physics, so do not compare them with the port's.
+
 `NVTX=1 tools/gpu_port/nvhpc_build.sh` adds NVTX ranges for Nsight Systems.
 The scripts were tested only with gfortran in place of nvfortran, with
 `FC=gfortran-14 ACC_FLAGS=-fopenacc MODFLAG=-J`
