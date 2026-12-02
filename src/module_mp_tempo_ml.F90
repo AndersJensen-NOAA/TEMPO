@@ -29,16 +29,16 @@ module module_mp_tempo_ml
   integer, parameter :: nc_ml_nodes = 24
   integer, parameter :: nc_ml_output = 1
 
-  real(wp), dimension(nc_ml_input), parameter :: &
+  real(wp), dimension(nc_ml_input), save, protected :: &
     nc_ml_trans_mean = [0.000191556196486247_wp, 3.58145042772654e-05_wp, &
     3.12611085359273e-07_wp, 5.74303078738579e-05_wp, 84191.2092225319_wp, &
     279.070551773565_wp, 0.123679354084004_wp]
-  real(wp), dimension(nc_ml_input), parameter :: &
+  real(wp), dimension(nc_ml_input), save, protected :: &
     nc_ml_trans_var = [5.78143564171777e-08_wp, 3.22834309750552e-08_wp, &
     6.45745893307455e-11_wp, 4.16625579383794e-08_wp, 215694631.771185_wp, &
     94.6576255386858_wp, 0.384841247662964_wp]
 
-  real(wp), dimension(nc_ml_input * nc_ml_nodes), parameter :: &
+  real(wp), dimension(nc_ml_input * nc_ml_nodes), save, protected :: &
     nc_ml_w00 = [-2.006957_wp, -0.2812008_wp, -0.339073_wp, 1.596426_wp, 2.395225_wp, 1.76315_wp, &
     -0.0626798_wp, 1.267002_wp, -0.02234177_wp, -6.522605e-33_wp, 0.4792154_wp, -0.1253034_wp, &
     -3.217191_wp, -3.092887_wp, -0.0863651_wp, 1.071625_wp, 0.09741028_wp, 0.2255831_wp, &
@@ -67,20 +67,21 @@ module module_mp_tempo_ml
     -0.03612464_wp, -0.06703389_wp, -0.103049_wp, 9.364858e-33_wp, -0.03949085_wp, 1.005938_wp, &
     0.0001625419_wp, -0.01027657_wp, 0.03823901_wp, 0.3197246_wp, -0.1160718_wp, 0.04449431_wp, &
     0.009831783_wp, 0.6551342_wp, -8.470687e-33_wp, 0.1374123_wp, -0.01782138_wp, 0.01719949_wp]
-  real(wp), dimension(nc_ml_nodes), parameter :: &
+  real(wp), dimension(nc_ml_nodes), save, protected :: &
     nc_ml_w01 = [-4.045869_wp, 0.558111_wp, -1.567351_wp, -1.64972_wp, 2.748608_wp, &
     -1.909901_wp, 0.3955558_wp, 1.507247_wp, 0.3599722_wp, -0.0001173223_wp, -0.9398569_wp, &
     -0.6867028_wp, -61.72853_wp, -63.13766_wp, 1.165811_wp, -0.6848684_wp, 0.1931683_wp, &
     1.1208_wp, 2.63087_wp, 0.740169_wp, -21.62499_wp, 1.545568_wp, 3.575141_wp, -1.299604_wp]
-  real(wp), dimension(nc_ml_nodes), parameter :: &
+  real(wp), dimension(nc_ml_nodes), save, protected :: &
     nc_ml_b00 = [-0.9842531_wp, 0.3064759_wp, -0.4500185_wp, 1.28336_wp, 1.384105_wp, 0.528031_wp, &
     0.8453538_wp, 1.579872_wp, 2.245679_wp, -0.008679952_wp, 0.4549862_wp, -0.136581_wp, &
     -2.576741_wp, -2.483647_wp, -0.2089484_wp, 0.7607977_wp, 1.847745_wp, 0.7316047_wp, &
     -0.287945_wp, 2.227298_wp, -2.314714_wp, -0.2561245_wp, -0.6993448_wp, -0.1359731_wp]
-  real(wp), dimension(nc_ml_output), parameter :: &
+  real(wp), dimension(nc_ml_output), save, protected :: &
     nc_ml_b01 = [1.572826_wp]
 
-  !! Module parameters referenced from !$acc routine (tempo_ml_predict_cloud_number); read-only device copies.
+  !! Constant network data referenced from !$acc routine (tempo_ml_predict_cloud_number); saved variables
+  !! rather than parameters, since a parameter cannot appear in a declare directive. Read-only device copies.
   !$acc declare copyin(nc_ml_trans_mean, nc_ml_trans_var, nc_ml_w00, nc_ml_w01, nc_ml_b00, nc_ml_b01)
 
   contains

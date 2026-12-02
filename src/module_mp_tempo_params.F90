@@ -264,10 +264,10 @@ module module_mp_tempo_params
     1.e5_wp,2.e5_wp,3.e5_wp,4.e5_wp,5.e5_wp,6.e5_wp,7.e5_wp,8.e5_wp,9.e5_wp, &
     1.e6_wp] !! number bins for IN concentration from \(0.001-1000\, L^{-1}\) \([m^{-3}]\)
 
-  real(wp), dimension(ntb_arc), parameter :: &
+  real(wp), dimension(ntb_arc), save, protected :: &
     ta_na = [10._wp, 31.6_wp, 100._wp, 316._wp, &
       1000._wp, 3160._wp, 10000._wp] !! aerosol lookup table bins for number concentration
-  real(wp), dimension(ntb_arw), parameter :: &
+  real(wp), dimension(ntb_arw), save, protected :: &
     ta_ww = [0.01_wp, 0.0316_wp, 0.1_wp, 0.316_wp, &
       1._wp, 3.16_wp, 10._wp, 31.6_wp, 100._wp] !! aerosol lookup table bins for vertical velocity
   real(wp), dimension(ntb_art), parameter :: &
@@ -382,6 +382,9 @@ module module_mp_tempo_params
   !! koop/demott + get_*_table_index + rain sedimentation helpers; diags). Sync host with acc update in
   !! initialize_parameters / initialize_bins_for_tables; t_efrw/t_efsw after compute_efrw/compute_efsw (utils).
   !! ocms/ocmg/obms/obmg: melting reflectivity + rayleigh_soak_wetgraupel (module_mp_tempo_diags).
+  !! ta_na / ta_ww: CCN activation table bins read by the activation lookup in device code; constant,
+  !! so they are saved variables (a parameter cannot appear in a declare directive) copied at program start.
+  !$acc declare copyin(ta_na, ta_ww)
   !$acc declare create(t0, rho_w, oams, ocms, ocmg, cse, csg, am_g, cgg, oge1, ogg1, ogg2, ogg3, ar_volume, r_uni, rho_not0, &
   !$acc                am_r, am_i, cre, crg, org1, org2, org3, ore1, cge, cce, ccg, ocg1, ocg2, dr, ds, nic1, t_nc, nic2, nii2, nii3, &
   !$acc                nir2, nir3, nis2, nig2, nig3, niin2, lsub, lfus, olfus, orv, pi, cig, oig1, av_g, bv_g, rho_s, sc3, &

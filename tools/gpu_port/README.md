@@ -95,27 +95,34 @@ Not yet checked: any GPU build or run (nvfortran `-acc`), and host models.
 
 ### OpenACC with gfortran (host fallback)
 
-gfortran 14 with `-fopenacc` and no GPU runs the OpenACC regions on the CPU,
-with the `_OPENACC` defaults (whole tile per block). After the workarounds
-below, applied in a scratch copy only, it matches rc.1 (built with the same
-compiler) bit for bit in all 122 outputs, with `-c 4`, `-c 4 -s 1` and
-`-c 5 -s 2`, and in the multi-column check. This checks the directives'
-data handling on the host, not GPU correctness or speed.
+gfortran with `-fopenacc` and no GPU runs the OpenACC regions on the CPU,
+with the `_OPENACC` defaults (whole tile per block). Built that way, the
+branch matches rc.1 (built with the same compiler) bit for bit in all 122
+outputs, with `-c 4`, `-c 4 -s 1` and `-c 5 -s 2` (gfortran 14; `-c 3` with
+gfortran 12), and in the multi-column check (gfortran 14). This checks the
+directives' data handling on the host, not GPU correctness or speed:
 
-gfortran rejects or miscompiles four constructs from PR 40 that nvfortran
-apparently accepts. They are left as in the PR, for the nvfortran build:
+```bash
+make tempo_tests -f Makefile.gfortran fc=gfortran-14 ld="gfortran-14 -fopenacc" \
+  fcflags="-c -g -O0 -fcheck=all -ffree-line-length-0 -fdefault-real-8 -fdefault-double-8 -fopenacc -J ./src"
+```
 
-| Construct | gfortran | Portable form |
+That build found these problems, fixed on this branch:
+
+| In PR 40 or the port | Problem | Fix |
 | --- | --- | --- |
-| `parameter` arrays used in `!$acc routine` code (`nc_ml_*` in `ml.F90`, with a `declare copyin` on them; `ta_na`, `ta_ww` in `params.F90`) | error: not a variable / requires `declare` | saved module variables with `!$acc declare copyin` |
-| `exit` inside `!$acc loop seq` (6 empty-column checks in the fall-speed and sedimentation routines) | error | drop the `loop seq` line |
-| `!$acc loop vector` inside `!$acc loop gang vector collapse(2)` (`riming`, `ice_nucleation`, `ice_processes`, `melting`, `aerosol_scavenging`) | error; the OpenACC spec forbids nested vector loops | `!$acc loop seq` |
-| `tend%...` inside compute regions through `associate (tend => tend_tile_module)` | wrong array bounds at run time | use `tend_tile_module%...` |
+| `parameter` arrays used in `!$acc routine` code (`nc_ml_*` in `ml.F90`, which also had a `declare copyin` on them; `ta_na`, `ta_ww` in `params.F90`) | A named constant cannot appear in a `declare` directive, and without one the routine cannot use it | saved, `protected` module variables with `!$acc declare copyin` |
+| `exit` inside `!$acc loop seq` (6 empty-column checks in the fall-speed and sedimentation routines) | Not allowed in a loop with a `loop` directive | `loop seq` line removed; the loops still run in sequence within each column |
+| `!$acc loop vector` inside `!$acc loop gang vector collapse(2)` (`riming`, `ice_nucleation`, `ice_processes`, `melting`, `aerosol_scavenging`) | The OpenACC spec forbids a vector loop inside a vector loop | `!$acc loop seq`: one thread per column, levels in sequence, like the other column kernels |
+| `tend%...` inside compute regions through `associate (tend => tend_tile_module)` | gfortran reads wrong array bounds through the associate name | `tend_tile_module` referenced directly |
+| Optional argument `n` referenced inside compute regions when absent | Segmentation fault on entry to the region | copied to a local first |
+| A `private` clause that contained a `parameter` declaration (from the port) | Syntax error | removed |
 
-Two problems that would affect any compiler are fixed on this branch: a
-`private` clause that contained a `parameter` declaration (from the port), and
-the optional argument `n` referenced inside compute regions when absent (now
-copied to a local first).
+nvfortran probably accepted the first four as written, but they are outside
+the OpenACC standard. For the nested loops, the per-level vector parallelism
+the PR asked for was probably not used; if profiling shows those five
+routines would gain from it, the portable form is `loop gang collapse(2)`
+outside and `loop vector` inside, after checking the levels are independent.
 
 Deviations from the base found in PR 40 and fixed here, in addition to the
 patch below. Most of the non-GPU ones are not changes made in the PR: the

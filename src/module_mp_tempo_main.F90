@@ -106,7 +106,6 @@ module module_mp_tempo_main
 
   !! Module-level persistent tendency workspace. Allocated once via tempo_tend_init
   !! (called from the host driver before the timestep loop) and freed via tempo_tend_finalize.
-  !! tempo_main associates its local `tend` to this module variable.
   type(ty_tend), save :: tend_tile_module
   logical, save :: tend_tile_module_allocated = .false.
   !! one workspace per OpenMP thread, so hosts that call tempo_run from threaded tile loops
@@ -322,7 +321,8 @@ module module_mp_tempo_main
     !$acc                   tend_tile_module%pnr_rev, tend_tile_module%pna_rca, tend_tile_module%pna_sca, &
     !$acc                   tend_tile_module%pna_gca, tend_tile_module%pnd_rcd, tend_tile_module%pnd_scd, &
     !$acc                   tend_tile_module%pnd_gcd, &
-    !$acc                   tend_tile_module%prr_hml, tend_tile_module%pnr_hml, tend_tile_module%prh_hcw, tend_tile_module%pnc_hcw, &
+    !$acc                   tend_tile_module%prr_hml, tend_tile_module%pnr_hml, &
+    !$acc                   tend_tile_module%prh_hcw, tend_tile_module%pnc_hcw, &
     !$acc                   tend_tile_module%prh_rch, tend_tile_module%prr_rch, tend_tile_module%pnr_rch, tend_tile_module%prh_hde)
     tend_tile_module_allocated = .true.
   end subroutine tempo_tend_init
@@ -501,8 +501,8 @@ module module_mp_tempo_main
       thten_bl3d, qvten_bl3d, qcten_bl3d, qiten_bl3d, thten_lwrad3d, thten_swrad3d
 
     !! Module-level tendency workspace is allocated once via tempo_tend_init (called by the host
-    !! driver before the timestep loop). Use Fortran associate so the rest of this routine continues
-    !! to reference the workspace as `tend` without touching the existing kernel directives.
+    !! driver before the timestep loop). It is referenced directly as tend_tile_module: an associate
+    !! name for it inside compute regions is miscompiled by gfortran -fopenacc (wrong array bounds).
 
     real(wp), dimension(kts:kte, TEMPO_ITS:TEMPO_ITE, TEMPO_JTS:TEMPO_JTE) :: tten, qvten, qcten, qiten, qrten, qsten, &
       qgten, qbten, niten, nrten !! tendencies (3D over horizontal tile)
@@ -579,11 +579,9 @@ module module_mp_tempo_main
       call tempo_tend_init(kts, kte, its, ite, jts, jte)
     endif
 
-    associate (tend => tend_tile_module)
-
     ! zero out all mp tendency terms for the tile (once before column loop) -- runs on device
     call nvtx_range_push('ty_tend_zero_column')
-    call ty_tend_zero_column(tend, its, ite, jts, jte)
+    call ty_tend_zero_column(tend_tile_module, its, ite, jts, jte)
     call nvtx_range_pop()
 
     if (.not. present(nc3d)) then
@@ -597,7 +595,7 @@ module module_mp_tempo_main
     !! By the time this routine runs, the device images are already present.
 
     !! Structured data region covering all stack-allocated tile workspace.
-    !! Closes immediately before !$acc exit data delete(tend%*) at the bottom of tempo_main so the
+    !! Closes immediately before !$acc exit data delete(tend_tile_module%*) at the bottom of tempo_main so the
     !! device images outlive the last kernel touching them. (Optional argument scalars
     !! qb3d/nc3d/etc. enter the device via tempo_run's outer enter-data block when present.)
     !$acc data create(tten, qvten, qcten, qiten, qrten, qsten, qgten, qbten, niten, nrten, &
@@ -943,44 +941,46 @@ module module_mp_tempo_main
 
     if (.not. tempo_cfgs%turn_off_micro_flag) then
       call nvtx_range_push('warm_rain')
-      call warm_rain(kts, kte, its, ite, jts, jte, rhof, l_qc, rc, nc, ilamc, mvd_c, l_qr, rr, nr, mvd_r, tend, odt, &
+      call warm_rain(kts, kte, its, ite, jts, jte, rhof, l_qc, rc, nc, ilamc, mvd_c, l_qr, rr, nr, mvd_r, tend_tile_module, odt, &
         column_mp_active=column_mp_active)
       call nvtx_range_pop()
       call nvtx_range_push('rain_snow_rain_graupel')
       call rain_snow_rain_graupel(kts, kte, its, ite, jts, jte, temp, l_qr, rr, nr, ilamr, l_qs, rs, l_qg, rg, ng, ilamg, idx_bg, &
-        l_qh, rh, ilamh, tend, odt, column_mp_active=column_mp_active)
+        l_qh, rh, ilamh, tend_tile_module, odt, column_mp_active=column_mp_active)
       call nvtx_range_pop()
       call nvtx_range_push('ice_nucleation')
       call ice_nucleation(kts, kte, its, ite, jts, jte, temp, rho, w3d, qv, qvsi, ssati, ssatw, nwfa3d, nifa3d, nwfa, nifa, &
-        ni, ns, rc, nc, rr, nr, ilamr, tend, dt, odt, column_mp_active=column_mp_active)
+        ni, ns, rc, nc, rr, nr, ilamr, tend_tile_module, dt, odt, column_mp_active=column_mp_active)
       call nvtx_range_pop()
       call nvtx_range_push('ice_processes')
       call ice_processes(kts, kte, its, ite, jts, jte, rhof, rhof2, rho, w3d, temp, qv, qvsi, tcond, diffu, vsc2, ssati, l_qi, ri, ni, &
-        ilami, l_qs, rs, smoe, smof, smo1, rr, nr, ilamr, mvd_r, l_qg, rg, ng, ilamg, idx_bg, l_qh, rh, nh, ilamh, tend, odt, &
+        ilami, l_qs, rs, smoe, smof, smo1, rr, nr, ilamr, mvd_r, l_qg, rg, ng, ilamg, idx_bg, l_qh, rh, nh, ilamh, &
+        tend_tile_module, odt, &
         column_mp_active=column_mp_active)
       call nvtx_range_pop()
       call nvtx_range_push('riming')
       call riming(kts, kte, its, ite, jts, jte, temp, rhof, rhof2, visco, vsc2, tcond, diffu, delqvs, l_qc, rc, nc, ilamc, &
-        mvd_c, l_qs, rs, smo0, smob, smoc, smoe, vtboost, l_qg, rg, ng, ilamg, idx_bg, l_qh, rh, nh, ilamh, tend, odt, &
+        mvd_c, l_qs, rs, smo0, smob, smoc, smoe, vtboost, l_qg, rg, ng, ilamg, idx_bg, l_qh, rh, nh, ilamh, tend_tile_module, odt, &
         column_mp_active=column_mp_active)
       call nvtx_range_pop()
       call nvtx_range_push('melting')
       call melting(kts, kte, its, ite, jts, jte, rhof2, rho, temp, qvsi, tcond, diffu, vsc2, ssati, delqvs, l_qs, rs, smof, smo0, &
         smo1, l_qg, rg, ng, ilamg, idx_bg, l_qh, rh, nh, ilamh, hail_fraction, tempo_cfgs%hailhyperaware_flag, &
-        tend, dt, odt, column_mp_active=column_mp_active)
+        tend_tile_module, dt, odt, column_mp_active=column_mp_active)
       call nvtx_range_pop()
       call nvtx_range_push('aerosol_scavenging')
       call aerosol_scavenging(kts, kte, its, ite, jts, jte, temp, rho, rhof, visco, nwfa, nifa, l_qr, nr, ilamr, mvd_r, l_qs, rs, &
-        smob, smoc, smoe, l_qg, rg, ng, ilamg, idx_bg, tend, odt, column_mp_active=column_mp_active)
+        smob, smoc, smoe, l_qg, rg, ng, ilamg, idx_bg, tend_tile_module, odt, column_mp_active=column_mp_active)
       call nvtx_range_pop()
     endif
 
     call nvtx_range_push('check_over_depletion')
     call check_over_depletion(kts, kte, its, ite, jts, jte, rho, temp, qvsi, qv, l_qc, rc, l_qi, ri, l_qr, rr, l_qs, rs, l_qg, rg, &
-      l_qh, rh, idx_bg, tend, odt, column_mp_active=column_mp_active)
+      l_qh, rh, idx_bg, tend_tile_module, odt, column_mp_active=column_mp_active)
     call nvtx_range_pop()
     call nvtx_range_push('sum_tendencies')
-    call sum_tendencies(kts, kte, its, ite, jts, jte, rho, temp, idx_bg, lvap, ocp, tend, tten, qvten, qcten, ncten, qiten, niten, &
+    call sum_tendencies(kts, kte, its, ite, jts, jte, rho, temp, idx_bg, lvap, ocp, tend_tile_module, tten, qvten, qcten, ncten, &
+      qiten, niten, &
       qsten, qrten, nrten, qgten, ngten, qbten, qhten, column_mp_active=column_mp_active)
     call nvtx_range_pop()
 
@@ -995,10 +995,12 @@ module module_mp_tempo_main
             tempc = temp(k,i,j) - t0
             qv(k,i,j) = max(min_qv, qv3d(k,i,j) + qvten(k,i,j)*dt)
             rhon(k,i,j) = roverrv*pres(k,i,j)/(rdry*temp(k,i,j)*(qv(k,i,j)+roverrv))
-            nwfaten(k,i,j) = nwfaten(k,i,j) - (tend%pna_rca(k,i,j) + tend%pna_sca(k,i,j) + tend%pna_gca(k,i,j) + &
-              tend%pni_iha(k,i,j)) / rho(k,i,j)
-            nifaten(k,i,j) = nifaten(k,i,j) - (tend%pnd_rcd(k,i,j) + tend%pnd_scd(k,i,j) + tend%pnd_gcd(k,i,j) + &
-              tend%pni_inu(k,i,j)) / rho(k,i,j)
+            nwfaten(k,i,j) = nwfaten(k,i,j) - (tend_tile_module%pna_rca(k,i,j) + tend_tile_module%pna_sca(k,i,j) + &
+              tend_tile_module%pna_gca(k,i,j) + &
+              tend_tile_module%pni_iha(k,i,j)) / rho(k,i,j)
+            nifaten(k,i,j) = nifaten(k,i,j) - (tend_tile_module%pnd_rcd(k,i,j) + tend_tile_module%pnd_scd(k,i,j) + &
+              tend_tile_module%pnd_gcd(k,i,j) + &
+              tend_tile_module%pni_inu(k,i,j)) / rho(k,i,j)
           endif
         enddo
       enddo
@@ -1108,7 +1110,7 @@ module module_mp_tempo_main
       call nvtx_range_push('cloud_condensation')
       call cloud_condensation(kts, kte, its, ite, jts, jte, rho, temp, w3d, &
         ssatw, lvap, tcond, diffu, lvt2, nwfa3d, nwfa, ncsave, qv, qvs, l_qc, rc, nc, &
-        tend, dt, odt, column_mp_active=column_mp_active)
+        tend_tile_module, dt, odt, column_mp_active=column_mp_active)
       call nvtx_range_pop()
     endif
 
@@ -1119,11 +1121,11 @@ module module_mp_tempo_main
       do i = TEMPO_ITS, TEMPO_ITE
         do k = 1, nz
           if (column_mp_active(i,j) .and. (.not. tempo_cfgs%turn_off_micro_flag) .and. tempo_cfgs%cloud_condensation_flag) then
-            qvten(k,i,j) = qvten(k,i,j) - tend%prw_vcd(k,i,j)
-            qcten(k,i,j) = qcten(k,i,j) + tend%prw_vcd(k,i,j)
-            ncten(k,i,j) = ncten(k,i,j) + tend%pnc_wcd(k,i,j)
-            nwfaten(k,i,j) = nwfaten(k,i,j) - tend%pnc_wcd(k,i,j)
-            tten(k,i,j) = tten(k,i,j) + lvap(k,i,j)*ocp(k,i,j)*tend%prw_vcd(k,i,j)
+            qvten(k,i,j) = qvten(k,i,j) - tend_tile_module%prw_vcd(k,i,j)
+            qcten(k,i,j) = qcten(k,i,j) + tend_tile_module%prw_vcd(k,i,j)
+            ncten(k,i,j) = ncten(k,i,j) + tend_tile_module%pnc_wcd(k,i,j)
+            nwfaten(k,i,j) = nwfaten(k,i,j) - tend_tile_module%pnc_wcd(k,i,j)
+            tten(k,i,j) = tten(k,i,j) + lvap(k,i,j)*ocp(k,i,j)*tend_tile_module%prw_vcd(k,i,j)
           endif
         enddo
       enddo
@@ -1171,7 +1173,7 @@ module module_mp_tempo_main
     if (.not. tempo_cfgs%turn_off_micro_flag) then
       call nvtx_range_push('rain_evaporation')
       call rain_evaporation(kts, kte, its, ite, jts, jte, rho, temp, ssatw, lvap, tcond, diffu, vsc2, rhof2, &
-        qv, qvs, l_qr, rr, nr, ilamr, tend, odt, column_mp_active=column_mp_active)
+        qv, qvs, l_qr, rr, nr, ilamr, tend_tile_module, odt, column_mp_active=column_mp_active)
       call nvtx_range_pop()
     endif
 
@@ -1182,11 +1184,11 @@ module module_mp_tempo_main
       do i = TEMPO_ITS, TEMPO_ITE
         do k = 1, nz
           if (column_mp_active(i,j) .and. (.not. tempo_cfgs%turn_off_micro_flag)) then
-            qrten(k,i,j) = qrten(k,i,j) - tend%prv_rev(k,i,j)
-            qvten(k,i,j) = qvten(k,i,j) + tend%prv_rev(k,i,j)
-            nrten(k,i,j) = nrten(k,i,j) - tend%pnr_rev(k,i,j)
-            nwfaten(k,i,j) = nwfaten(k,i,j) + tend%pnr_rev(k,i,j)
-            tten(k,i,j) = tten(k,i,j) - lvap(k,i,j)*ocp(k,i,j)*tend%prv_rev(k,i,j)
+            qrten(k,i,j) = qrten(k,i,j) - tend_tile_module%prv_rev(k,i,j)
+            qvten(k,i,j) = qvten(k,i,j) + tend_tile_module%prv_rev(k,i,j)
+            nrten(k,i,j) = nrten(k,i,j) - tend_tile_module%pnr_rev(k,i,j)
+            nwfaten(k,i,j) = nwfaten(k,i,j) + tend_tile_module%pnr_rev(k,i,j)
+            tten(k,i,j) = tten(k,i,j) - lvap(k,i,j)*ocp(k,i,j)*tend_tile_module%prv_rev(k,i,j)
           endif
         enddo
       enddo
@@ -1596,7 +1598,8 @@ module module_mp_tempo_main
 
     !! preliminary snow fallspeed (sets substeps_sedi, ktop_sedi) before Eulerian sedimentation
     call nvtx_range_push('snow_fallspeed')
-    call snow_fallspeed(kts, kte, its, ite, jts, jte, dt, rhof, l_qs, rs, tend%prr_sml, smob, smoc, rr, vtrr, dz3d, vtrs, vtboost, &
+    call snow_fallspeed(kts, kte, its, ite, jts, jte, dt, rhof, l_qs, rs, tend_tile_module%prr_sml, smob, smoc, rr, vtrr, dz3d, &
+      vtrs, vtboost, &
       substeps_sedi, ktop_sedi, column_mp_active, l_qs_flag=.true.)
     call nvtx_range_pop()
 
@@ -2032,10 +2035,8 @@ module module_mp_tempo_main
     endif
 
     !! Close structured data region for stack-allocated tile workspace (opened just after
-    !! the associate / before column_j1a_tile_init).
+    !! the workspace setup / before column_j1a_tile_init).
     !$acc end data
-
-    end associate
 
     call nvtx_range_pop()
   end subroutine tempo_main
@@ -3529,7 +3530,6 @@ module module_mp_tempo_main
           if (n_sub > substeps_sedi(i, j)) cycle
         elseif (gr_skip_if_empty) then
           col_has_qr = .false.
-          !$acc loop seq
           do k = kts, kte
             if (l_qr(k, i, j)) then
               col_has_qr = .true.
@@ -3618,7 +3618,6 @@ module module_mp_tempo_main
           if (n_sub > substeps_sedi(i, j)) cycle
         elseif (skip_if_empty) then
           col_has_qh = .false.
-          !$acc loop seq
           do k = kts, kte
             if (l_qh(k, i, j)) then
               col_has_qh = .true.
@@ -3711,7 +3710,6 @@ module module_mp_tempo_main
           if (n_sub > substeps_sedi(i, j)) cycle
         elseif (gg_skip_if_empty) then
           col_has_qg = .false.
-          !$acc loop seq
           do k = kts, kte
             if (l_qg(k, i, j)) then
               col_has_qg = .true.
@@ -3808,7 +3806,6 @@ module module_mp_tempo_main
         endif
         if (compute_sedi .and. qs_skip_if_empty) then
           col_has_qs = .false.
-          !$acc loop seq
           do k = kts, kte
             if (l_qs(k, i, j)) then
               col_has_qs = .true.
@@ -3900,7 +3897,6 @@ module module_mp_tempo_main
         endif
         if (compute_sedi .and. qi_skip_if_empty) then
           col_has_qi = .false.
-          !$acc loop seq
           do k = kts, kte
             if (l_qi(k, i, j)) then
               col_has_qi = .true.
@@ -3975,7 +3971,6 @@ module module_mp_tempo_main
         endif
         if (compute_sedi .and. qc_skip_if_empty) then
           col_has_qc = .false.
-          !$acc loop seq
           do k = kts, kte
             if (l_qc(k, i, j)) then
               col_has_qc = .true.
@@ -4500,7 +4495,7 @@ module module_mp_tempo_main
         if (present(column_mp_active)) active_col = column_mp_active(i, j)
         if (active_col) then
 
-        !$acc loop vector private(xds, xdg, n0_g, lamc, xdh, n0_h, prg_wet, ef_sw, vtg, stoke_g, const_ri, tempc, rime_dens, ef_gw, ef_hw, t1_qg_qc, r_frac, g_frac, vts, tf, snow_dens_frac, t1_qh_qc, t2_qg_me, idxs, nu_c)
+        !$acc loop seq private(xds, xdg, n0_g, lamc, xdh, n0_h, prg_wet, ef_sw, vtg, stoke_g, const_ri, tempc, rime_dens, ef_gw, ef_hw, t1_qg_qc, r_frac, g_frac, vts, tf, snow_dens_frac, t1_qh_qc, t2_qg_me, idxs, nu_c)
         do k = kts, kte
           tempc = temp(k,i,j) - t0
           vtboost(k,i,j) = 1._wp
@@ -4984,7 +4979,7 @@ module module_mp_tempo_main
         if (present(column_mp_active)) active_col = column_mp_active(i, j)
         if (active_col) then
 
-        !$acc loop vector private(rate_max, tempc, xni, xnc, rime_autoconv_ratio, idx_in, idx_r, idx_r1, idx_tc, idx_c, idx_n)
+        !$acc loop seq private(rate_max, tempc, xni, xnc, rime_autoconv_ratio, idx_in, idx_r, idx_r1, idx_tc, idx_c, idx_n)
         do k = kts, kte
           if (temp(k,i,j) < t0) then
             tempc = temp(k,i,j) - t0
@@ -5181,7 +5176,7 @@ module module_mp_tempo_main
         call get_t1_subl(kts, kte, rho(kts:kte, i, j), temp(kts:kte, i, j), qvsi(kts:kte, i, j), tcond(kts:kte, i, j), &
           diffu(kts:kte, i, j), ssati(kts:kte, i, j), t1_subl)
 
-        !$acc loop vector private(xdi, xmi, oxmi, c_snow, rate_max, otemp, rvs, t2_qg_sd, rime_autoconv_ratio, lamr, n0_r, n0_g, n0_h, idx_i, idx_i1)
+        !$acc loop seq private(xdi, xmi, oxmi, c_snow, rate_max, otemp, rvs, t2_qg_sd, rime_autoconv_ratio, lamr, n0_r, n0_g, n0_h, idx_i, idx_i1)
         do k = kts, kte
           otemp = 1._wp/temp(k,i,j)
           rvs = rho(k,i,j)*qvsi(k,i,j)
@@ -5350,7 +5345,7 @@ module module_mp_tempo_main
         call get_t1_subl(kts, kte, rho(kts:kte, i, j), temp(kts:kte, i, j), qvsi(kts:kte, i, j), tcond(kts:kte, i, j), &
           diffu(kts:kte, i, j), ssati(kts:kte, i, j), t1_subl)
 
-        !$acc loop vector private(tempc, otemp, rvs, melt_f, t2_qg_me, t2_qg_sd, t2_qh_me, melt_constant_1, melt_constant_2, n0_g, n0_melt, lamg, n0_h)
+        !$acc loop seq private(tempc, otemp, rvs, melt_f, t2_qg_me, t2_qg_sd, t2_qh_me, melt_constant_1, melt_constant_2, n0_g, n0_melt, lamg, n0_h)
         do k = kts, kte
           otemp = 1._wp/temp(k,i,j)
           tempc = temp(k,i,j) - t0
@@ -5485,7 +5480,7 @@ module module_mp_tempo_main
         active_col = .true.
         if (present(column_mp_active)) active_col = column_mp_active(i, j)
         if (active_col) then
-        !$acc loop vector private(ef_ra, ef_sa, ef_ga, t1_qg_qc, n0_r, xds, xdg, n0_g, lamr)
+        !$acc loop seq private(ef_ra, ef_sa, ef_ga, t1_qg_qc, n0_r, xds, xdg, n0_g, lamr)
         do k = kts, kte
           if (l_qr(k, i, j) .and. mvd_r(k, i, j).gt. d0r) then
             ef_ra = aerosol_collection_efficiency(real(mvd_r(k, i, j), kind=dp), &
