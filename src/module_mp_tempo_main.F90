@@ -2203,7 +2203,7 @@ module module_mp_tempo_main
     use_nifa3d = present(nifa3d)
 
     !$acc parallel
-    !$acc loop gang vector collapse(3)
+    !$acc loop gang vector collapse(3) private(cmp_ok)
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
         do k = kts, kte
@@ -2819,7 +2819,7 @@ module module_mp_tempo_main
         if (present(column_mp_active)) active_col = column_mp_active(i, j)
         if (active_col) then
           column_supersaturated(i, j) = .false.
-          !$acc loop vector
+          !$acc loop vector private(otemp, tempc)
           do k = kts, kte
             otemp = 1._wp / temp(k, i, j)
             tempc = temp(k, i, j) - t0

@@ -131,6 +131,9 @@ The scripts were tested only with gfortran in place of nvfortran, with
 
 ## Status of the port
 
+Every change to PR 40's GPU code, with PR line numbers, is listed in
+`pr40_changes.md`.
+
 `src/` on this branch is the GPU code of PR 40 brought onto
 `tempo_v3.3.0-rc.1`. On CPU with gfortran 12.4 it matches rc.1 bit for bit
 in all 122 `run_tempo_tests` outputs and the unit tests (rc.1's unmodified

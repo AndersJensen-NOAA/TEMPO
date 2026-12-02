@@ -50,7 +50,9 @@ command -v "$FC" > /dev/null || { echo "error: $FC not found; load the NVIDIA HP
 
 rm -rf "$build"
 mkdir -p "$build"
-build_rel=$(realpath -m --relative-to="$repo" "$build")
+# exclude the build directory from the copied sources when it is inside the clone
+exclude=()
+case $build/ in "$repo"/*) exclude=(":(exclude)$(realpath -m --relative-to="$repo" "$build")") ;; esac
 
 # runtime tables
 if [ -n "${TEMPO_TABLES_DIR:-}" ]; then
@@ -98,7 +100,7 @@ for variant in cpu gpu; do
   mkdir -p "$dir"
   if [ -z "$rev" ]; then
     # tracked and untracked source files, but not the build directory itself
-    git -C "$repo" ls-files -co --exclude-standard -z -- . ":(exclude)$build_rel" | \
+    git -C "$repo" ls-files -co --exclude-standard -z -- . "${exclude[@]}" | \
       (cd "$repo" && xargs -0 cp --parents -t "$dir")
   else
     git -C "$repo" archive "$rev" | tar -x -C "$dir"

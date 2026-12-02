@@ -66,14 +66,14 @@ module module_mp_tempo_aerosols
               h_01 = 0.8_wp*cos(hgt(kts)*0.001_wp - 1.0_wp)
             endif
             niccn3 = -1.0_wp*log(naccn1/naccn0)/h_01
-            nwfa(kts,i,j) = naccn1+naccn0*exp(-((hgt(kts+1)-hgt(kts))/1000._wp)*niccn3)
-            !$acc loop vector
-            do k = kts+1, kte
-              nwfa(k,i,j) = naccn1+naccn0*exp(-((hgt(k)-hgt(kts))/1000._wp)*niccn3)
-            enddo
-            ! return the initialized aerosols to the host state
+            ! one loop, so each level is set and returned to the host state by the same thread
             !$acc loop vector
             do k = kts, kte
+              if (k == kts) then
+                nwfa(kts,i,j) = naccn1+naccn0*exp(-((hgt(kts+1)-hgt(kts))/1000._wp)*niccn3)
+              else
+                nwfa(k,i,j) = naccn1+naccn0*exp(-((hgt(k)-hgt(kts))/1000._wp)*niccn3)
+              endif
               nwfa3d(k,i,j) = max(nwfa_default, min(aero_max, nwfa(k,i,j) / rho(k,i,j)))
             enddo
           endif
@@ -144,14 +144,14 @@ module module_mp_tempo_aerosols
               h_01 = 0.8_wp*cos(hgt(kts)*0.001_wp - 1.0_wp)
             endif
             niin3 = -1.0_wp*log(nain1/nain0)/h_01
-            nifa(kts,i,j) = nain1+nain0*exp(-((hgt(kts+1)-hgt(kts))/1000._wp)*niin3)
-            !$acc loop vector
-            do k = kts+1, kte
-              nifa(k,i,j) = nain1+nain0*exp(-((hgt(k)-hgt(kts))/1000._wp)*niin3)
-            enddo
-            ! return the initialized aerosols to the host state
+            ! one loop, so each level is set and returned to the host state by the same thread
             !$acc loop vector
             do k = kts, kte
+              if (k == kts) then
+                nifa(kts,i,j) = nain1+nain0*exp(-((hgt(kts+1)-hgt(kts))/1000._wp)*niin3)
+              else
+                nifa(k,i,j) = nain1+nain0*exp(-((hgt(k)-hgt(kts))/1000._wp)*niin3)
+              endif
               nifa3d(k,i,j) = max(nifa_default, min(aero_max, nifa(k,i,j) / rho(k,i,j)))
             enddo
           endif
