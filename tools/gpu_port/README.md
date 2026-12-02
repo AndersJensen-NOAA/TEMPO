@@ -75,7 +75,9 @@ behaves as in rc.1:
 Not yet checked: any GPU build or run (nvfortran `-acc`), and host models.
 
 Deviations from the base found in PR 40 and fixed here, in addition to the
-patch below:
+patch below. Most of the non-GPU ones are not changes made in the PR: the
+rewritten files started from v3.0.x code, so later upstream fixes from
+TEMPO 3.0.5 (PR 29) and 3.1.0 (PR 32) were missing from them.
 
 | Deviation in PR 40 | Effect |
 | --- | --- |
@@ -84,8 +86,9 @@ patch below:
 | Cloud condensation used `exit` instead of `cycle` at RH = 100% | Levels above skipped |
 | `snow_fallspeed` declared the rain fall speed `kts:kte` instead of `kts:kte+1` | In a multi-column tile, every column after the first read shifted values |
 | The tendency workspace was sized by the first call and shared between threads | Out-of-bounds writes when a later tile is larger; not thread safe for OpenMP hosts |
-| Riming `vtboost` slope 0.016 and graupel melting ventilation 0.2 (base 0.014, 0.28) | Physics change |
-| Gamma functions stopped the model on non-convergence; `land_input`, `check_tables`, `get_nc_val` removed | Non-GPU regressions |
+| Riming `vtboost` slope 0.016, graupel melting ventilation 0.2, inter-substep updates in Eulerian rain and graupel sedimentation | Pre-3.0.5 code (changed upstream in 3.0.5) |
+| Gamma functions that stop the model on non-convergence; `intent(out)` on `tempo_cfgs` | Pre-3.0.5 code |
+| No `roverrv` setup, `land_input`, `get_nc_val`, `check_tables`, `TEMPO_IGNORE_CONVERT_ARG` or `get_version(verbose_flag)` | Pre-3.1.0 code (added upstream in 3.1.0) |
 
 ## Fixes for PR 40
 
