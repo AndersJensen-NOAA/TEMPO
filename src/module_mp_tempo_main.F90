@@ -38,6 +38,7 @@ module module_mp_tempo_main
     rho_not0, ntb_in, nt_in, niin2, &
     lsub, orv, pi
   use module_mp_tempo_utils, only : get_nuc, get_constant_cloud_number, snow_moments, calc_rslf, calc_rsif
+  use module_mp_nvtx, only : nvtx_range_push, nvtx_range_pop
   use module_mp_tempo_diags, only : reflectivity_10cm, effective_radius, max_hail_diam, &
     freezing_rain
   use module_mp_tempo_aerosols, only : init_ice_friendly_aerosols, init_water_friendly_aerosols, &
@@ -492,6 +493,7 @@ module module_mp_tempo_main
     logical, dimension(TEMPO_ITS:TEMPO_ITE, TEMPO_JTS:TEMPO_JTE) :: qh_col_any !! column has hail (OpenACC; avoids any() on device)
     logical, dimension(TEMPO_ITS:TEMPO_ITE, TEMPO_JTS:TEMPO_JTE) :: col_mask !! scratch column mask (hail substeps)
 
+    call nvtx_range_push('tempo_main')
 
     odt = 1._wp / dt
 
@@ -519,7 +521,9 @@ module module_mp_tempo_main
     associate (tend => tend_tile_module)
 
     ! zero out all mp tendency terms for the tile (once before column loop) -- runs on device
+    call nvtx_range_push('ty_tend_zero_column')
     call ty_tend_zero_column(tend, its, ite, jts, jte)
+    call nvtx_range_pop()
 
     if (.not. present(nc3d)) then
       if (.not. allocated(ncsave)) then
@@ -539,6 +543,7 @@ module module_mp_tempo_main
 
     !!! Tile init (column_j1a): five OpenACC loop nests — supersat flags, zero tendencies/snow work,
     !!! zero fallspeed workspace, zero precip diagnostics, thermodynamic init from host 3d state.
+    call nvtx_range_push('column_j1a_tile_init')
 
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
@@ -619,19 +624,33 @@ module module_mp_tempo_main
       enddo
     enddo
 
+    call nvtx_range_pop()
 
+    call nvtx_range_push('column_j1b_nwfa')
     call init_water_friendly_aerosols(kts, kte, its, ite, jts, jte, tempo_first_main, dz3d, rho, nwfa, nwfa3d=nwfa3d)
+    call nvtx_range_pop()
 
+    call nvtx_range_push('column_j1b_nifa')
     call init_ice_friendly_aerosols(kts, kte, its, ite, jts, jte, tempo_first_main, dz3d, rho, nifa, nifa3d=nifa3d)
+    call nvtx_range_pop()
 
+    call nvtx_range_push('aerosol_check_and_update')
     call aerosol_check_and_update(dt, kts, kte, its, ite, jts, jte, rho, nwfa, nifa, nwfaten, nifaten, &
       nwfa3d=nwfa3d, nifa3d=nifa3d)
+    call nvtx_range_pop()
 
+    call nvtx_range_push('rain_check_and_update')
     call rain_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qr, qr3d, nr3d, rr, nr, qrten, nrten, ilamr, mvd_r)
+    call nvtx_range_pop()
 
+    call nvtx_range_push('ice_check_and_update')
     call ice_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qi, qi3d, ni3d, ri, ni, qiten, niten, ilami)
+    call nvtx_range_pop()
+    call nvtx_range_push('snow_check_and_update')
     call snow_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qs, qs3d, rs, qsten)
+    call nvtx_range_pop()
 
+    call nvtx_range_push('snow_moments_column_j1c4')
     column_j1c4: do j = TEMPO_JTS, TEMPO_JTE
       column_i1c4: do i = TEMPO_ITS, TEMPO_ITE
         ! snow moments
@@ -646,7 +665,9 @@ module module_mp_tempo_main
         enddo
       enddo column_i1c4
     enddo column_j1c4
+    call nvtx_range_pop()
 
+    call nvtx_range_push('get_cloud_number_column_j1d')
     column_j1d: do j = TEMPO_JTS, TEMPO_JTE
       column_i1d: do i = TEMPO_ITS, TEMPO_ITE
         ! set one-moment cloud number concentration
@@ -669,15 +690,21 @@ module module_mp_tempo_main
         endif
       enddo column_i1d
     enddo column_j1d
+    call nvtx_range_pop()
 
     if (present(nc3d)) then
+      call nvtx_range_push('cloud_check_and_update')
       call cloud_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qc, qc3d, rc, nc, qcten, ncten, ilamc, mvd_c, &
         nc3d=nc3d, ncsave=ncsave)
+      call nvtx_range_pop()
     else
+      call nvtx_range_push('cloud_check_and_update')
       call cloud_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qc, qc3d, rc, nc, qcten, ncten, ilamc, mvd_c, &
         ncsave=ncsave)
+      call nvtx_range_pop()
     endif
 
+    call nvtx_range_push('graupel_init_column_j1e')
     column_j1e: do j = TEMPO_JTS, TEMPO_JTE
       column_i1e: do i = TEMPO_ITS, TEMPO_ITE
         ! init ng and qb
@@ -690,17 +717,24 @@ module module_mp_tempo_main
         endif 
       enddo column_i1e
     enddo column_j1e
+    call nvtx_range_pop()
 
     if (present(ng3d) .and. present(qb3d)) then
+      call nvtx_range_push('graupel_check_and_update')
       call graupel_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qg, qg3d, rg, ng, rb, idx_bg, qgten, ngten, qbten, &
         ilamg, mvd_g, ng3d=ng3d, qb3d=qb3d)
+      call nvtx_range_pop()
     else
+      call nvtx_range_push('graupel_check_and_update')
       call graupel_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qg, qg3d, rg, ng, rb, idx_bg, qgten, ngten, qbten, &
         ilamg, mvd_g)
+      call nvtx_range_pop()
     endif
 
+    call nvtx_range_push('thermo_vars')
     call thermo_vars(kts, kte, its, ite, jts, jte, qv, temp, pres, rho, rhof, rhof2, qvs, delqvs, qvsi, &
       satw, sati, ssatw, ssati, diffu, visco, vsc2, ocp, lvap, tcond, lvt2, column_supersaturated)
+    call nvtx_range_pop()
 
     !! hail: zero hail arrays and disable hail by default, then optionally compute
     do j = TEMPO_JTS, TEMPO_JTE
@@ -714,11 +748,15 @@ module module_mp_tempo_main
     enddo
 
     if (tempo_cfgs%hailhyperaware_flag) then
+      call nvtx_range_push('compute_hail_fraction')
       call compute_hail_fraction(kts, kte, its, ite, jts, jte, l_qg, qg3d, mvd_g, idx_bg, qr3d, qc3d, temp, tcond, &
         diffu, delqvs, qh3d, hail_fraction)
+      call nvtx_range_pop()
     endif
 
+    call nvtx_range_push('hail_check_and_update')
     call hail_check_and_update(kts, kte, its, ite, jts, jte, rho, l_qh, qh3d, rh, nh, qhten, ilamh, dt, odt)
+    call nvtx_range_pop()
 
     !! remove the hail mass (and number, volume) from graupel
     do j = TEMPO_JTS, TEMPO_JTE
@@ -791,29 +829,47 @@ module module_mp_tempo_main
     !! column_j2*: full-tile passes over active columns only (same order as former single nest).
 
     if (.not. tempo_cfgs%turn_off_micro_flag) then
+      call nvtx_range_push('warm_rain')
       call warm_rain(kts, kte, its, ite, jts, jte, rhof, l_qc, rc, nc, ilamc, mvd_c, l_qr, rr, nr, mvd_r, tend, odt, &
         column_mp_active=column_mp_active)
+      call nvtx_range_pop()
+      call nvtx_range_push('rain_snow_rain_graupel')
       call rain_snow_rain_graupel(kts, kte, its, ite, jts, jte, temp, l_qr, rr, nr, ilamr, l_qs, rs, l_qg, rg, ng, ilamg, idx_bg, &
         l_qh, rh, ilamh, tend, odt, column_mp_active=column_mp_active)
+      call nvtx_range_pop()
+      call nvtx_range_push('ice_nucleation')
       call ice_nucleation(kts, kte, its, ite, jts, jte, temp, rho, w3d, qv, qvsi, ssati, ssatw, nwfa3d, nifa3d, nwfa, nifa, &
         ni, ns, rc, nc, rr, nr, ilamr, tend, dt, odt, column_mp_active=column_mp_active)
+      call nvtx_range_pop()
+      call nvtx_range_push('ice_processes')
       call ice_processes(kts, kte, its, ite, jts, jte, rhof, rhof2, rho, w3d, temp, qv, qvsi, tcond, diffu, vsc2, ssati, l_qi, ri, ni, &
         ilami, l_qs, rs, smoe, smof, smo1, rr, nr, ilamr, mvd_r, l_qg, rg, ng, ilamg, idx_bg, l_qh, rh, nh, ilamh, tend, odt, &
         column_mp_active=column_mp_active)
+      call nvtx_range_pop()
+      call nvtx_range_push('riming')
       call riming(kts, kte, its, ite, jts, jte, temp, rhof, rhof2, visco, vsc2, tcond, diffu, delqvs, l_qc, rc, nc, ilamc, &
         mvd_c, l_qs, rs, smo0, smob, smoc, smoe, vtboost, l_qg, rg, ng, ilamg, idx_bg, l_qh, rh, nh, ilamh, tend, odt, &
         column_mp_active=column_mp_active)
+      call nvtx_range_pop()
+      call nvtx_range_push('melting')
       call melting(kts, kte, its, ite, jts, jte, rhof2, rho, temp, qvsi, tcond, diffu, vsc2, ssati, delqvs, l_qs, rs, smof, smo0, &
         smo1, l_qg, rg, ng, ilamg, idx_bg, l_qh, rh, nh, ilamh, hail_fraction, tempo_cfgs%hailhyperaware_flag, &
         tend, dt, odt, column_mp_active=column_mp_active)
+      call nvtx_range_pop()
+      call nvtx_range_push('aerosol_scavenging')
       call aerosol_scavenging(kts, kte, its, ite, jts, jte, temp, rho, rhof, visco, nwfa, nifa, l_qr, nr, ilamr, mvd_r, l_qs, rs, &
         smob, smoc, smoe, l_qg, rg, ng, ilamg, idx_bg, tend, odt, column_mp_active=column_mp_active)
+      call nvtx_range_pop()
     endif
 
+    call nvtx_range_push('check_over_depletion')
     call check_over_depletion(kts, kte, its, ite, jts, jte, rho, temp, qvsi, qv, l_qc, rc, l_qi, ri, l_qr, rr, l_qs, rs, l_qg, rg, &
       l_qh, rh, idx_bg, tend, odt, column_mp_active=column_mp_active)
+    call nvtx_range_pop()
+    call nvtx_range_push('sum_tendencies')
     call sum_tendencies(kts, kte, its, ite, jts, jte, rho, temp, idx_bg, lvap, ocp, tend, tten, qvten, qcten, ncten, qiten, niten, &
       qsten, qrten, nrten, qgten, ngten, qbten, qhten, column_mp_active=column_mp_active)
+    call nvtx_range_pop()
 
     !! column_j2b2: update state after tendencies (masked columns)
     do j = TEMPO_JTS, TEMPO_JTE
@@ -833,25 +889,38 @@ module module_mp_tempo_main
       enddo
     enddo
 
+    call nvtx_range_push('aerosol_check_and_update')
     call aerosol_check_and_update(dt, kts, kte, its, ite, jts, jte, rho, nwfa, nifa, nwfaten, nifaten, &
       nwfa3d=nwfa3d, nifa3d=nifa3d, column_mp_active=column_mp_active)
+    call nvtx_range_pop()
 
     if (present(nc3d)) then
+      call nvtx_range_push('cloud_check_and_update')
       call cloud_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qc, qc3d, rc, nc, qcten, ncten, ilamc, mvd_c, &
         nc3d=nc3d, ncsave=ncsave, column_mp_active=column_mp_active, update_qc_nc_state=.false.)
+      call nvtx_range_pop()
     else
+      call nvtx_range_push('cloud_check_and_update')
       call cloud_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qc, qc3d, rc, nc, qcten, ncten, ilamc, mvd_c, &
         ncsave=ncsave, column_mp_active=column_mp_active, update_qc_nc_state=.false.)
+      call nvtx_range_pop()
     endif
 
+    call nvtx_range_push('rain_check_and_update')
     call rain_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qr, qr3d, nr3d, rr, nr, qrten, nrten, ilamr, mvd_r, &
       column_mp_active=column_mp_active, update_qr_nr_state=.false.)
+    call nvtx_range_pop()
 
+    call nvtx_range_push('ice_check_and_update')
     call ice_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qi, qi3d, ni3d, ri, ni, qiten, niten, ilami, &
       column_mp_active=column_mp_active, update_qi_ni_state=.false.)
+    call nvtx_range_pop()
+    call nvtx_range_push('snow_check_and_update')
     call snow_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qs, qs3d, rs, qsten, &
       column_mp_active=column_mp_active, update_qs_state=.false.)
+    call nvtx_range_pop()
 
+    call nvtx_range_push('snow_moments_column_j2c5')
     column_j2c5: do j = TEMPO_JTS, TEMPO_JTE
       column_i2c5: do i = TEMPO_ITS, TEMPO_ITE
         if (column_mp_active(i,j)) then
@@ -876,13 +945,18 @@ module module_mp_tempo_main
         endif
       enddo column_i2c5
     enddo column_j2c5
+    call nvtx_range_pop()
 
     if (present(ng3d) .and. present(qb3d)) then
+      call nvtx_range_push('graupel_check_and_update')
       call graupel_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qg, qg3d, rg, ng, rb, idx_bg, qgten, ngten, qbten, &
         ilamg, mvd_g, column_mp_active=column_mp_active, update_qg_ng_qb_state=.false., ng3d=ng3d, qb3d=qb3d)
+      call nvtx_range_pop()
     else
+      call nvtx_range_push('graupel_check_and_update')
       call graupel_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qg, qg3d, rg, ng, rb, idx_bg, qgten, ngten, qbten, &
         ilamg, mvd_g, column_mp_active=column_mp_active, update_qg_ng_qb_state=.false.)
+      call nvtx_range_pop()
     endif
 
     !! hail check and update on a work copy (qh3d unchanged)
@@ -895,18 +969,24 @@ module module_mp_tempo_main
         enddo
       enddo
     enddo
+    call nvtx_range_push('hail_check_and_update')
     call hail_check_and_update(kts, kte, its, ite, jts, jte, rho, l_qh, xrx, rh, nh, qhten, ilamh, dt, odt, &
       column_mp_active=column_mp_active)
+    call nvtx_range_pop()
 
+    call nvtx_range_push('thermo_vars')
     call thermo_vars(kts, kte, its, ite, jts, jte, qv, temp, pres, rhon, rhof, rhof2, qvs, delqvs, qvsi, &
       satw, sati, ssatw, ssati, diffu, visco, vsc2, ocp, lvap, tcond, lvt2, column_supersaturated, &
       column_mp_active=column_mp_active)
+    call nvtx_range_pop()
 
     ! cloud condensation (tile-wide; loops over i,j inside cloud_condensation)
     if (.not. tempo_cfgs%turn_off_micro_flag .and. tempo_cfgs%cloud_condensation_flag) then
+      call nvtx_range_push('cloud_condensation')
       call cloud_condensation(kts, kte, its, ite, jts, jte, rho, temp, w3d, &
         ssatw, lvap, tcond, diffu, lvt2, nwfa3d, nwfa, ncsave, qv, qvs, l_qc, rc, nc, &
         tend, dt, odt, column_mp_active=column_mp_active)
+      call nvtx_range_pop()
     endif
 
     !! column_j2e2: accumulate condensation tendencies (masked + flags)
@@ -926,11 +1006,15 @@ module module_mp_tempo_main
 
     if (.not. tempo_cfgs%turn_off_micro_flag .and. tempo_cfgs%cloud_condensation_flag) then
       if (present(nc3d)) then
+        call nvtx_range_push('cloud_check_and_update')
         call cloud_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qc, qc3d, rc, nc, qcten, ncten, ilamc, mvd_c, &
           nc3d=nc3d, ncsave=ncsave, column_mp_active=column_mp_active, update_qc_nc_state=.false.)
+        call nvtx_range_pop()
       else
+        call nvtx_range_push('cloud_check_and_update')
         call cloud_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qc, qc3d, rc, nc, qcten, ncten, ilamc, mvd_c, &
           ncsave=ncsave, column_mp_active=column_mp_active, update_qc_nc_state=.false.)
+        call nvtx_range_pop()
       endif
     endif
 
@@ -948,14 +1032,18 @@ module module_mp_tempo_main
     enddo
 
     if (.not. tempo_cfgs%turn_off_micro_flag .and. tempo_cfgs%cloud_condensation_flag) then
+      call nvtx_range_push('thermo_vars')
       call thermo_vars(kts, kte, its, ite, jts, jte, qv, temp, pres, rhon, rhof, rhof2, qvs, delqvs, qvsi, &
         satw, sati, ssatw, ssati, diffu, visco, vsc2, ocp, lvap, tcond, lvt2, column_supersaturated, &
         column_mp_active=column_mp_active)
+      call nvtx_range_pop()
     endif
 
     if (.not. tempo_cfgs%turn_off_micro_flag) then
+      call nvtx_range_push('rain_evaporation')
       call rain_evaporation(kts, kte, its, ite, jts, jte, rho, temp, ssatw, lvap, tcond, diffu, vsc2, rhof2, &
         qv, qvs, l_qr, rr, nr, ilamr, tend, odt, column_mp_active=column_mp_active)
+      call nvtx_range_pop()
     endif
 
     !! column_j2f2: rain evaporation tendency increments (masked + turn_off_micro)
@@ -974,8 +1062,10 @@ module module_mp_tempo_main
     enddo
 
     if (.not. tempo_cfgs%turn_off_micro_flag) then
+      call nvtx_range_push('rain_check_and_update')
       call rain_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qr, qr3d, nr3d, rr, nr, qrten, nrten, ilamr, mvd_r, &
         column_mp_active=column_mp_active, update_qr_nr_state=.false.)
+      call nvtx_range_pop()
     endif
 
     !! column_j2f4: apply rain-evap tendencies to qv, T, rho (masked + turn_off_micro)
@@ -992,9 +1082,11 @@ module module_mp_tempo_main
     enddo
 
     if (.not. tempo_cfgs%turn_off_micro_flag) then
+      call nvtx_range_push('thermo_vars')
       call thermo_vars(kts, kte, its, ite, jts, jte, qv, temp, pres, rhon, rhof, rhof2, qvs, delqvs, qvsi, &
         satw, sati, ssatw, ssati, diffu, visco, vsc2, ocp, lvap, tcond, lvt2, column_supersaturated, &
         column_mp_active=column_mp_active)
+      call nvtx_range_pop()
     endif
 
     !! column_j3*: full-tile passes over active columns (sedimentation, final update, diagnostics).
@@ -1011,8 +1103,10 @@ module module_mp_tempo_main
     enddo
 
     !! preliminary rain fallspeed (sets substeps_sedi, ktop_sedi) before semi-Lagrangian / Eulerian sedimentation
+    call nvtx_range_push('rain_fallspeed')
     call rain_fallspeed(kts, kte, its, ite, jts, jte, dt, rhof, l_qr, rr, ilamr, dz3d, vtrr, vtnr, substeps_sedi, ktop_sedi, &
       column_mp_active, l_gr_flag=.true.)
+    call nvtx_range_pop()
 
     !! column_j3a2_qr: per-column rain presence before sedimentation (OpenACC; avoids any() on device)
     do j = TEMPO_JTS, TEMPO_JTE
@@ -1048,6 +1142,7 @@ module module_mp_tempo_main
     enddo
 
     !! column_j3a2: rain sedimentation substeps (OpenACC: n outer; one (j,i) pass per routine)
+    call nvtx_range_push('column_j3a2_rain_sedimentation')
     if (tempo_cfgs%semi_sedi_flag) then
       column_j3a2_n: do n = 1, substeps_sedi_max
 
@@ -1095,6 +1190,7 @@ module module_mp_tempo_main
         !! column_j3a2_vt: zero rain fallspeed workspace between substeps
       enddo
     endif
+    call nvtx_range_pop()
 
     !! column_j3b2_init: graupel sedimentation control defaults (active columns)
     do j = TEMPO_JTS, TEMPO_JTE
@@ -1109,11 +1205,15 @@ module module_mp_tempo_main
 
     !! preliminary graupel fallspeed (sets substeps_sedi, ktop_sedi) before semi-Lagrangian / Eulerian sedimentation
     if (present(qb3d)) then
+      call nvtx_range_push('graupel_fallspeed')
       call graupel_fallspeed(kts, kte, its, ite, jts, jte, dt, rhof, rho, visco, l_qg, rg, rb, idx_bg, ilamg, dz3d, vtrg, vtng, &
         substeps_sedi, ktop_sedi, column_mp_active, l_gg_flag=.true., qb3d=qb3d)
+      call nvtx_range_pop()
     else
+      call nvtx_range_push('graupel_fallspeed')
       call graupel_fallspeed(kts, kte, its, ite, jts, jte, dt, rhof, rho, visco, l_qg, rg, rb, idx_bg, ilamg, dz3d, vtrg, vtng, &
         substeps_sedi, ktop_sedi, column_mp_active, l_gg_flag=.true.)
+      call nvtx_range_pop()
     endif
 
     !! column_j3b2_qg: per-column graupel presence before sedimentation (OpenACC; avoids any() on device)
@@ -1150,6 +1250,7 @@ module module_mp_tempo_main
     enddo
 
     !! column_j3b2: graupel sedimentation substeps (OpenACC: n outer; one (j,i) pass per routine)
+    call nvtx_range_push('column_j3b2_graupel_sedimentation')
     if (tempo_cfgs%semi_sedi_flag) then
       column_j3b2_n: do n = 1, substeps_sedi_max
 
@@ -1215,6 +1316,7 @@ module module_mp_tempo_main
 
       enddo
     endif
+    call nvtx_range_pop()
 
     !! hail sedimentation (diagnostic hail split from graupel)
     do j = TEMPO_JTS, TEMPO_JTE
@@ -1227,8 +1329,10 @@ module module_mp_tempo_main
       enddo
     enddo
 
+    call nvtx_range_push('hail_fallspeed')
     call hail_fallspeed(kts, kte, its, ite, jts, jte, dt, rhof, rho, visco, l_qh, rh, ilamh, dz3d, vtrh, &
       substeps_sedi, ktop_sedi, column_mp_active, l_qh_flag=.true.)
+    call nvtx_range_pop()
 
     do j = TEMPO_JTS, TEMPO_JTE
       do i = TEMPO_ITS, TEMPO_ITE
@@ -1260,6 +1364,7 @@ module module_mp_tempo_main
       enddo
     enddo
 
+    call nvtx_range_push('hail_sedimentation')
     if (tempo_cfgs%semi_sedi_flag) then
       do n = 1, substeps_sedi_max
         call semilagrangian_sedimentation(kts, kte, its, ite, jts, jte, dz3d, rho, rh, qhten, vtrh, substeps_sedi, r1, dt, odt, &
@@ -1291,6 +1396,7 @@ module module_mp_tempo_main
           column_mp_active, qh_col_any, n, precip=tempo_main_diags%hail_liquid_equiv_precip)
       enddo
     endif
+    call nvtx_range_pop()
 
     !! column_j3c_init: snow sedimentation control defaults (active columns)
     do j = TEMPO_JTS, TEMPO_JTE
@@ -1303,8 +1409,10 @@ module module_mp_tempo_main
     enddo
 
     !! preliminary snow fallspeed (sets substeps_sedi, ktop_sedi) before Eulerian sedimentation
+    call nvtx_range_push('snow_fallspeed')
     call snow_fallspeed(kts, kte, its, ite, jts, jte, dt, rhof, l_qs, rs, tend%prr_sml, smob, smoc, rr, vtrr, dz3d, vtrs, vtboost, &
       substeps_sedi, ktop_sedi, column_mp_active, l_qs_flag=.true.)
+    call nvtx_range_pop()
 
     !! column_j3c_qs: per-column snow presence before sedimentation (OpenACC; avoids any() on device)
     do j = TEMPO_JTS, TEMPO_JTE
@@ -1329,12 +1437,14 @@ module module_mp_tempo_main
     enddo
 
     !! column_j3c: snow Eulerian sedimentation substeps (OpenACC: n outer; (j,i) inner)
+    call nvtx_range_push('column_j3c_snow_sedimentation')
     column_j3c_n: do n = 1, substeps_sedi_max
 
       call sedimentation(kts, kte, its, ite, jts, jte, dz3d, rho, rs, qsten, vtrs, substeps_sedi, ktop_sedi, r1, dt, &
         column_mp_active, qs_col_any, n, precip=tempo_main_diags%snow_liquid_equiv_precip)
 
     enddo column_j3c_n
+    call nvtx_range_pop()
 
     !! column_j3c2_init: ice sedimentation control defaults (active columns)
     do j = TEMPO_JTS, TEMPO_JTE
@@ -1347,8 +1457,10 @@ module module_mp_tempo_main
     enddo
 
     !! preliminary ice fallspeed (sets substeps_sedi, ktop_sedi) before Eulerian sedimentation
+    call nvtx_range_push('ice_fallspeed')
     call ice_fallspeed(kts, kte, its, ite, jts, jte, dt, rhof, l_qi, ri, ilami, dz3d, vtri, vtni, substeps_sedi, ktop_sedi, &
       column_mp_active, l_qi_flag=.true.)
+    call nvtx_range_pop()
 
     !! column_j3c2_qi: per-column ice presence before sedimentation (OpenACC; avoids any() on device)
     do j = TEMPO_JTS, TEMPO_JTE
@@ -1363,6 +1475,7 @@ module module_mp_tempo_main
     enddo
 
     !! column_j3c2: ice Eulerian sedimentation (OpenACC: one (j,i) pass per routine)
+    call nvtx_range_push('column_j3c2_ice_sedimentation')
 
     !! column_j3c2_substeps_max: tile max ice sedimentation substeps (active columns with ice)
     substeps_sedi_max = 1
@@ -1384,6 +1497,7 @@ module module_mp_tempo_main
         column_mp_active, qi_col_any, n)
     enddo
 
+    call nvtx_range_pop()
 
     !! column_j3c3_init: cloud sedimentation control defaults (active columns)
     do j = TEMPO_JTS, TEMPO_JTE
@@ -1396,8 +1510,10 @@ module module_mp_tempo_main
     enddo
 
     !! preliminary cloud fallspeed (sets ktop_sedi) before Eulerian sedimentation
+    call nvtx_range_push('cloud_fallspeed')
     call cloud_fallspeed(kts, kte, its, ite, jts, jte, rhof, w3d, l_qc, rc, nc, ilamc, dz3d, vtrc, vtnc, ktop_sedi, &
       column_mp_active, l_qc_flag=.true.)
+    call nvtx_range_pop()
 
     !! column_j3c3_qc: per-column cloud presence before sedimentation (OpenACC; avoids any() on device)
     do j = TEMPO_JTS, TEMPO_JTE
@@ -1412,6 +1528,7 @@ module module_mp_tempo_main
     enddo
 
     !! column_j3c3: cloud Eulerian sedimentation (OpenACC: one (j,i) pass per routine)
+    call nvtx_range_push('column_j3c3_cloud_sedimentation')
 
     !! column_j3c3_rc: Eulerian sedimentation for cloud mass
     call sedimentation(kts, kte, its, ite, jts, jte, dz3d, rho, rc, qcten, vtrc, substeps_sedi, ktop_sedi, r1, dt, &
@@ -1421,15 +1538,20 @@ module module_mp_tempo_main
     call sedimentation(kts, kte, its, ite, jts, jte, dz3d, rho, nc, ncten, vtnc, substeps_sedi, ktop_sedi, r2, dt, &
       column_mp_active, qc_col_any)
 
+    call nvtx_range_pop()
 
     !! after sedimentation: freeze cloud water below hgfrz, melt cloud ice above freezing
     if (.not. tempo_cfgs%turn_off_micro_flag) then
       if (present(nc3d)) then
+        call nvtx_range_push('freeze_cloud_melt_ice')
         call freeze_cloud_melt_ice(kts, kte, its, ite, jts, jte, temp, rho, ocp, lvap, qi3d, ni3d, qiten, niten, &
           qc3d, qcten, ncten, tten, dt, odt, column_mp_active, nc3d=nc3d)
+        call nvtx_range_pop()
       else
+        call nvtx_range_push('freeze_cloud_melt_ice')
         call freeze_cloud_melt_ice(kts, kte, its, ite, jts, jte, temp, rho, ocp, lvap, qi3d, ni3d, qiten, niten, &
           qc3d, qcten, ncten, tten, dt, odt, column_mp_active, ncsave=ncsave)
+        call nvtx_range_pop()
       endif
     endif
 
@@ -1453,21 +1575,32 @@ module module_mp_tempo_main
     enddo
 
     if (present(nc3d)) then
+      call nvtx_range_push('cloud_check_and_update')
       call cloud_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qc, qc3d, rc, nc, qcten, ncten, ilamc, mvd_c, &
         nc3d=nc3d, ncsave=ncsave, column_mp_active=column_mp_active)
+      call nvtx_range_pop()
     else
+      call nvtx_range_push('cloud_check_and_update')
       call cloud_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qc, qc3d, rc, nc, qcten, ncten, ilamc, mvd_c, &
         ncsave=ncsave, column_mp_active=column_mp_active)
+      call nvtx_range_pop()
     endif
 
+    call nvtx_range_push('rain_check_and_update')
     call rain_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qr, qr3d, nr3d, rr, nr, qrten, nrten, ilamr, mvd_r, &
       column_mp_active=column_mp_active)
+    call nvtx_range_pop()
 
+    call nvtx_range_push('ice_check_and_update')
     call ice_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qi, qi3d, ni3d, ri, ni, qiten, niten, ilami, &
       column_mp_active=column_mp_active)
+    call nvtx_range_pop()
+    call nvtx_range_push('snow_check_and_update')
     call snow_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qs, qs3d, rs, qsten, column_mp_active=column_mp_active)
+    call nvtx_range_pop()
 
     !! column_j3e6: snow moment workspace after ice/snow checks (gang over columns, vector over k; snow_moments is acc routine)
+    call nvtx_range_push('snow_moments_column_j3e6')
     column_j3e6: do j = TEMPO_JTS, TEMPO_JTE
       column_i3e6: do i = TEMPO_ITS, TEMPO_ITE
         if (column_mp_active(i,j)) then
@@ -1492,17 +1625,24 @@ module module_mp_tempo_main
         endif
       enddo column_i3e6
     enddo column_j3e6
+    call nvtx_range_pop()
 
     if (present(ng3d) .and. present(qb3d)) then
+      call nvtx_range_push('graupel_check_and_update')
       call graupel_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qg, qg3d, rg, ng, rb, idx_bg, qgten, ngten, qbten, &
         ilamg, mvd_g, column_mp_active=column_mp_active, ng3d=ng3d, qb3d=qb3d)
+      call nvtx_range_pop()
     else
+      call nvtx_range_push('graupel_check_and_update')
       call graupel_check_and_update(dt, odt, kts, kte, its, ite, jts, jte, rho, l_qg, qg3d, rg, ng, rb, idx_bg, qgten, ngten, qbten, &
         ilamg, mvd_g, column_mp_active=column_mp_active)
+      call nvtx_range_pop()
     endif
 
+    call nvtx_range_push('hail_check_and_update')
     call hail_check_and_update(kts, kte, its, ite, jts, jte, rho, l_qh, qh3d, rh, nh, qhten, ilamh, dt, odt, &
       column_mp_active=column_mp_active)
+    call nvtx_range_pop()
 
     !! column_j3f: frozen_fraction diagnostic from precip components
     do j = TEMPO_JTS, TEMPO_JTE
@@ -1521,8 +1661,10 @@ module module_mp_tempo_main
       enddo
     enddo
 
+    call nvtx_range_push('freezing_rain')
     call freezing_rain(kts, kte, its, ite, jts, jte, temp, tempo_main_diags%rain_precip, tempo_main_diags%cloud_precip, &
       tempo_main_diags%frz_rain_precip, column_mp_active)
+    call nvtx_range_pop()
 
     !! column_j3g: cloud_number_mixing_ratio diagnostic (full column)
     do j = TEMPO_JTS, TEMPO_JTE
@@ -1558,9 +1700,11 @@ module module_mp_tempo_main
     enddo
 
     if (tempo_cfgs%refl10cm_flag) then
+      call nvtx_range_push('reflectivity_10cm')
       call reflectivity_10cm(kts, kte, its, ite, jts, jte, tempo_cfgs%refl10cm_from_melting_flag, &
         temp, l_qr, rr, nr, ilamr, l_qs, rs, smoc, smob, smoz, l_qg, rg, ng, idx_bg, ilamg, l_qh, nh, ilamh, &
         tempo_main_diags%refl10cm, column_mp_active)
+      call nvtx_range_pop()
     endif
 
     !! combine graupel and hail for the hail-size diagnostic
@@ -1592,11 +1736,14 @@ module module_mp_tempo_main
     endif
 
     if (tempo_cfgs%max_hail_diameter_flag) then
+      call nvtx_range_push('max_hail_diam')
       call max_hail_diam(kts, kte, its, ite, jts, jte, rho, rg, ng, ilamg, idx_bg, tempo_main_diags%max_hail_diameter, &
         column_mp_active)
+      call nvtx_range_pop()
     endif
 
     !! effective-radius diagnostics: BL / cloud_check prep, then effective_radius (OpenACC: parallel over columns)
+    call nvtx_range_push('column_j3g6a_effective_radius_prep')
     column_j3g6a: do j = TEMPO_JTS, TEMPO_JTE
       column_i3g6a: do i = TEMPO_ITS, TEMPO_ITE
         if (column_mp_active(i,j)) then
@@ -1626,6 +1773,7 @@ module module_mp_tempo_main
         endif
       enddo column_i3g6a
     enddo column_j3g6a
+    call nvtx_range_pop()
 
     if ((tempo_cfgs%re_cloud_flag) .and. (tempo_cfgs%re_ice_flag) .and. (tempo_cfgs%re_snow_flag)) then
       if (tempo_cfgs%ml_for_bl_nc_flag .and. present(qc_bl3d) .and. present(qcfrac_bl3d)) then
@@ -1635,8 +1783,10 @@ module module_mp_tempo_main
     endif
 
     if ((tempo_cfgs%re_cloud_flag) .and. (tempo_cfgs%re_ice_flag) .and. (tempo_cfgs%re_snow_flag)) then
+      call nvtx_range_push('effective_radius')
       call effective_radius(kts, kte, its, ite, jts, jte, temp, l_qc, nc, ilamc, l_qi, ilami, l_qs, rs, &
         tempo_main_diags%re_cloud, tempo_main_diags%re_ice, tempo_main_diags%re_snow, column_mp_active)
+      call nvtx_range_pop()
     endif
 
     if (allocated(ncsave)) then
@@ -1648,6 +1798,7 @@ module module_mp_tempo_main
 
     end associate
 
+    call nvtx_range_pop()
   end subroutine tempo_main
 
 

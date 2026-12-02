@@ -3,6 +3,7 @@ module module_mp_tempo_driver
   !! also allocates and fills diagnostic arrays
   use module_mp_tempo_cfgs, only : ty_tempo_cfgs, ty_tempo_table_cfgs
   use module_mp_tempo_params, only : wp, sp, dp
+  use module_mp_nvtx, only : nvtx_range_push, nvtx_range_pop
   use module_mp_tempo_main, only : tempo_main, ty_tempo_main_diags
   use module_mp_tempo_utils, only : compute_efrw, compute_efsw, compute_drop_evap, qi_aut_qs
   use module_mp_tempo_ml, only : ty_tempo_ml_data, nc_ml_nodes, nc_ml_input, nc_ml_output, &
@@ -64,6 +65,7 @@ module module_mp_tempo_driver
     integer :: table_status_local
     logical :: initialize_mp_vars, force_init
 
+    call nvtx_range_push('tempo_init')
     table_status_local = 0
     if (present(errflg)) errflg = 0
     if (present(errmsg)) errmsg = ''
@@ -81,6 +83,7 @@ module module_mp_tempo_driver
     if (force_init) initialize_mp_vars = .true.
 
     if (initialize_mp_vars) then
+      call nvtx_range_push('tempo_init_initialize_mp_vars')
       if (present(aerosolaware_flag)) tempo_cfgs%aerosolaware_flag = aerosolaware_flag
       if (present(diagnostic_aerosols_flag)) tempo_cfgs%diagnostic_aerosols_flag = diagnostic_aerosols_flag
       if (present(hailaware_flag)) tempo_cfgs%hailaware_flag = hailaware_flag
@@ -145,6 +148,8 @@ module module_mp_tempo_driver
       call read_table_ccn(trim(table_filename), table_size, tempo_cfgs, status=table_status_local, errmsg=errmsg)
       if (table_status_local /= 0) then
         if (present(errflg)) errflg = table_status_local
+        call nvtx_range_pop()
+        call nvtx_range_pop()
         return
       endif
       if (tempo_cfgs%verbose) write(*,'(A)') 'tempo_init() --- initialized data for ccn lookup table'
@@ -155,6 +160,8 @@ module module_mp_tempo_driver
       call read_table_freezewater(trim(table_filename), table_size, tempo_cfgs, status=table_status_local, errmsg=errmsg)
       if (table_status_local /= 0) then
         if (present(errflg)) errflg = table_status_local
+        call nvtx_range_pop()
+        call nvtx_range_pop()
         return
       endif
       if (tempo_cfgs%verbose) then
@@ -167,6 +174,8 @@ module module_mp_tempo_driver
       call read_table_qr_acr_qs(trim(table_filename), table_size, tempo_cfgs, status=table_status_local, errmsg=errmsg)
       if (table_status_local /= 0) then
         if (present(errflg)) errflg = table_status_local
+        call nvtx_range_pop()
+        call nvtx_range_pop()
         return
       endif
       if (tempo_cfgs%verbose) then
@@ -179,6 +188,8 @@ module module_mp_tempo_driver
       call read_table_qr_acr_qg(trim(table_filename), table_size, tempo_cfgs, status=table_status_local, errmsg=errmsg)
       if (table_status_local /= 0) then
         if (present(errflg)) errflg = table_status_local
+        call nvtx_range_pop()
+        call nvtx_range_pop()
         return
       endif
       if (tempo_cfgs%verbose) then
@@ -210,7 +221,9 @@ module module_mp_tempo_driver
         call init_ml_data()
         if (tempo_cfgs%verbose) write(*,'(A)') 'tempo_init() --- initialized data for cloud number machine learning'
       endif 
+      call nvtx_range_pop()
     endif
+    call nvtx_range_pop()
   end subroutine tempo_init
 
   subroutine tempo_run_setup_diags(tempo_cfgs, tempo_diags, kts, kte, its, ite, jts, jte)
@@ -585,7 +598,10 @@ module module_mp_tempo_driver
     logical :: xfer_arguments
     integer :: block_stride !! effective horizontal block size used to tile the tempo_main calls
     integer :: ncols_i, ncols_j
+    character(len=96) :: nvtx_lbl_run
 
+    write(nvtx_lbl_run, '(A,I0,A,ES11.4)') 'tempo_run it=', itimestep, ' dt=', dt
+    call nvtx_range_push(trim(nvtx_lbl_run))
 
     ! Resolve the hybrid horizontal block size (stride).
     ! stride=1 => per-column (column/CPU form); stride>=tile extent => full plane (plane/GPU form).
@@ -653,6 +669,7 @@ module module_mp_tempo_driver
     !! present(...)-guarded enter/exit data blocks below. Matching exits run before the routine
     !! returns to copy results out and release device images.
     !! ============================================================
+    call nvtx_range_push('tempo_run_enter_data')
     if (xfer_arguments) then
       call tempo_run_enter_data(tempo_cfgs, tempo_diags, use_temperature, &
         t=t, th=th, pii=pii, p=p, w=w, dz=dz, qv=qv, qc=qc, qr=qr, qi=qi, qs=qs, qg=qg, ni=ni, nr=nr, &
@@ -755,6 +772,7 @@ module module_mp_tempo_driver
     endif
     if (allocated(tempo_main_diags%re_cloud)) then
     endif
+    call nvtx_range_pop()
 
 
     if (present(arguments_on_device)) then
@@ -774,6 +792,7 @@ module module_mp_tempo_driver
     !! size yields identical numerics; it only trades kernel granularity vs launch count.
     !!   block_stride == 1          -> one tempo_main call per column (column/CPU form).
     !!   block_stride >= tile extent -> a single block spanning the whole tile (plane/GPU form).
+    call nvtx_range_push('tempo_main')
       do j_out = jts, jte, bs
         j0 = j_out
         j1 = min(j_out + bs - 1, jte)
@@ -784,6 +803,7 @@ module module_mp_tempo_driver
           bi = i1 - i0 + 1
 
           ! pack host sub-tile -> 1-based block workspace (the pack is the gather; optionals guarded)
+          call nvtx_range_push('tempo_run_pack_host_workspace')
           do jj = 1, bj
             do ii = 1, bi
               do k = kts, kte
@@ -824,6 +844,7 @@ module module_mp_tempo_driver
               enddo
             enddo
           endif
+          call nvtx_range_pop()
 
           ! reset per-block diagnostics to their initial values (matches the fresh source=
           ! initialization the diagnostic allocation gets each timestep; block reuse must match it)
@@ -840,6 +861,7 @@ module module_mp_tempo_driver
 
           ! unpack updated block fields back to the host model arrays at absolute positions.
           ! Split on use_temperature so the kernel only touches device-mapped fields (t XOR th,pii).
+          call nvtx_range_push('tempo_run_unpack_host_workspace')
           if (use_temperature) then
             do jj = 1, bj
               do ii = 1, bi
@@ -891,8 +913,10 @@ module module_mp_tempo_driver
               enddo
             enddo
           endif
+          call nvtx_range_pop()
 
           ! scatter the per-block diagnostics straight into tempo_diags at absolute positions
+          call nvtx_range_push('tempo_run_copy_driver_diags')
           if (allocated(tempo_diags%rain_precip)) then
             do jj = 1, bj
               do ii = 1, bi
@@ -967,9 +991,11 @@ module module_mp_tempo_driver
               enddo
             enddo
           endif
+          call nvtx_range_pop()
         enddo
       enddo
 
+    call nvtx_range_pop()
 
     !! ============================================================
     !! Explicit OpenACC data movement: exit / copyout
@@ -977,6 +1003,7 @@ module module_mp_tempo_driver
     !! buffers (delete, no copyout). tempo_diags%* + host inout fields are copied back.
     !! Order: most-derived first so device images outlive any final references.
     !! ============================================================
+    call nvtx_range_push('tempo_run_exit_data')
 
     if (allocated(tempo_main_diags%re_cloud)) then
     endif
@@ -1065,7 +1092,9 @@ module module_mp_tempo_driver
         qcfrac_bl=qcfrac_bl, thten_bl=thten_bl, qvten_bl=qvten_bl, qcten_bl=qcten_bl, qiten_bl=qiten_bl, &
         thten_lwrad=thten_lwrad, thten_swrad=thten_swrad, kts=kts, kte=kte, its=its, ite=ite, jts=jts, jte=jte)
     endif
+    call nvtx_range_pop()
 
+    call nvtx_range_pop()
 
   end subroutine tempo_run
 
@@ -1514,6 +1543,7 @@ module module_mp_tempo_driver
     !! initialize machine learning data for tempo microphysics
     type(ty_tempo_ml_data), dimension(1) :: tempo_ml_data
 
+    call nvtx_range_push('init_ml_data')
 
     ! cloud water
     tempo_ml_data(1)%input_size = nc_ml_input
@@ -1538,6 +1568,7 @@ module module_mp_tempo_driver
 
     ! save neural network
     call save_or_read_ml_data(ml_data_in=tempo_ml_data)
+    call nvtx_range_pop()
   end subroutine init_ml_data
 
 end module module_mp_tempo_driver
