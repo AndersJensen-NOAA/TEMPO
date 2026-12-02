@@ -13,7 +13,7 @@ module tests
   ! benchmarking options (run_tempo_tests -c / -s); the defaults reproduce the single-column tests.
   ! every test runs on an ncells x ncells tile of identical columns and writes results for column (1,1)
   integer :: ncells = 1 !! number of columns in each horizontal direction
-  integer :: test_stride = -1 !! tempo_run block size; <= 0 means one block for the whole tile
+  integer :: test_stride = -1 !! tempo_run block size; <= 0 means the build default
 
   type(ty_tempo_cfgs) :: tempo_cfgs
   contains
@@ -26,7 +26,7 @@ module tests
 
 
   subroutine set_stride(n)
-    !! sets the tempo_run block size (1 = one column per block; <= 0 = whole tile)
+    !! sets the tempo_run block size (1 = one column per block; <= 0 = build default)
     integer, intent(in) :: n
     test_stride = n
   end subroutine set_stride

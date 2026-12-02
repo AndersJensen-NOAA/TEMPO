@@ -4,7 +4,7 @@ program multicolumn_check
   !! (halo columns), each column gets a different perturbed profile and land type, and
   !! the full physics runs for several timesteps in three ways:
   !!   C: one tempo_run call per column (its = ite, jts = jte)
-  !!   A: one call for the whole tile (default block size = full tile)
+  !!   A: one call for the whole tile, as one block (stride larger than the tile)
   !!   B: the whole tile with stride = 1 (one column per block)
   !! C runs first on purpose, so the tile-sized workspace is first allocated for 1 column.
   !! Exits with status 1 if any prognostic or diagnostic differs. The per-column results are also
@@ -102,7 +102,7 @@ program multicolumn_check
           call run(sc, dc(i,j), i, i, j, j, -1)
         enddo
       enddo
-      call run(sa, da, its, ite, jts, jte, -1)
+      call run(sa, da, its, ite, jts, jte, 1000)
       call run(sb, db, its, ite, jts, jte, 1)
     enddo
 

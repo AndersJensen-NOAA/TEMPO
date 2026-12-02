@@ -44,7 +44,8 @@ A run takes under a minute. Two runs of the same commit compare bit for bit
 
 - `-c <n>` runs every test on an n x n tile of identical columns;
 - `-s <n>` sets the `tempo_run` block size (1 = one column per block,
-  default = the whole tile).
+  n = the whole tile; default: whole tile with OpenACC, one column per
+  block otherwise).
 
 It prints the wall-clock time of each test to standard output. Output files
 always hold column (1,1), so with any options they must match the

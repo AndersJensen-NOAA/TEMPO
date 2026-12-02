@@ -635,7 +635,8 @@ module module_mp_tempo_driver
     type(ty_tempo_main_diags) :: tempo_main_diags
     type(ty_tempo_driver_diags), intent(inout) :: tempo_diags
     logical, intent(in), optional :: arguments_on_device
-    integer, intent(in), optional :: stride !! hybrid horizontal block size (1=per-column, ncells=full plane); <=0/absent => full tile
+    integer, intent(in), optional :: stride !! horizontal block size (1 = one column per block, >= tile extent = whole tile);
+      !! absent or <= 0 => build default: whole tile with OpenACC, one column per block otherwise
 
     logical :: xfer_arguments
     integer :: block_stride !! effective horizontal block size used to tile the tempo_main calls
@@ -645,12 +646,17 @@ module module_mp_tempo_driver
     write(nvtx_lbl_run, '(A,I0,A,ES11.4)') 'tempo_run it=', itimestep, ' dt=', dt
     call nvtx_range_push(trim(nvtx_lbl_run))
 
-    ! Resolve the hybrid horizontal block size (stride).
-    ! stride=1 => per-column (column/CPU form); stride>=tile extent => full plane (plane/GPU form).
-    ! Absent or <=0 defaults to the full tile (preserving the plane behavior).
+    ! Resolve the horizontal block size (stride).
+    ! stride=1 => one column per block; stride>=tile extent => one block for the whole tile.
     ncols_i = ite - its + 1
     ncols_j = jte - jts + 1
+    ! Default: one block for the whole tile on the GPU; one column per block on the CPU, where
+    ! columns stay in cache (whole-tile blocks measured ~40% slower on CPU, results identical).
+#ifdef _OPENACC
     block_stride = max(ncols_i, ncols_j)
+#else
+    block_stride = 1
+#endif
     if (present(stride)) then
       if (stride > 0) block_stride = min(stride, max(ncols_i, ncols_j))
     endif

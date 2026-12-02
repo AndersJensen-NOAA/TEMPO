@@ -17,7 +17,8 @@ program run_tempo_tests
 
   ! benchmarking options (defaults reproduce the single-column tests):
   !   -c <n>  run every test on an n x n tile of identical columns
-  !   -s <n>  tempo_run block size: 1 = one column per block, <= 0 = whole tile (default)
+  !   -s <n>  tempo_run block size: 1 = one column per block, >= n = whole tile,
+  !           <= 0 = build default (whole tile with OpenACC, one column otherwise)
   ! the wall-clock time of each test is printed to standard output
   ncells = 1
   stride = -1
