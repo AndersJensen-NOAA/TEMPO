@@ -16,24 +16,29 @@
 # environment on), or set NVHPC_MODULE to have the job load it.
 #
 # Environment (defaults in brackets):
-#   BUILD_DIR     the directory nvhpc_build.sh built in [<submit dir>/build_nvhpc]
+#   BUILD_DIR     the directory nvhpc_build.sh built in (required; it prints it)
 #   NCOLS         tile size for the multi-column runs, NCOLS x NCOLS columns [10]
 #   NCOLS_GPU_BIG larger tile for GPU timing only; 0 skips it [40]
 #   NVHPC_MODULE  module to load in the job, e.g. nvhpc/24.5 [none]
 #
 # Results: <BUILD_DIR>/results.<job id>/<run>/ (outputs + log); the summary is in
-# the job's output file, tempo_gpu.<job id>.out.
+# the job's output file, tempo_gpu.<job id>.out. Each run works in a new
+# directory <BUILD_DIR>/<cpu|gpu>/run_<run>.<job id>. The job never deletes or
+# overwrites anything: it stops if one of its directories already exists.
 set -uo pipefail
 
 if [ -n "${NVHPC_MODULE:-}" ]; then module load "$NVHPC_MODULE"; fi
-build=$(realpath "${BUILD_DIR:-${SLURM_SUBMIT_DIR:-$PWD}/build_nvhpc}")
+[ -n "${BUILD_DIR:-}" ] || { echo "error: set BUILD_DIR to the directory nvhpc_build.sh printed" >&2; exit 1; }
+build=$(realpath "$BUILD_DIR")
 NCOLS=${NCOLS:-10}
 NCOLS_GPU_BIG=${NCOLS_GPU_BIG:-40}
 [ -x "$build/gpu/rundir_tests/run_tempo_tests" ] || { echo "error: no build in $build; run nvhpc_build.sh first" >&2; exit 1; }
 tables=$(cat "$build/TABLES_DIR")
 compare=$build/bfb_compare.py
-results=$build/results.${SLURM_JOB_ID:-local}
-mkdir -p "$results"
+tag=${SLURM_JOB_ID:-local.$(date +%Y%m%d-%H%M%S)}
+results=$build/results.$tag
+# new directories only; mkdir without -p fails if the directory exists
+mkdir "$results" || { echo "error: $results already exists" >&2; exit 1; }
 
 echo "=== $(date -u +%Y-%m-%dT%H:%M:%SZ) on $(hostname), job ${SLURM_JOB_ID:-none}"
 cat "$build/INFO"
@@ -41,12 +46,12 @@ nvidia-smi --query-gpu=index,name,driver_version,memory.total --format=csv || ec
 echo "CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-unset}"
 
 failed=0
-# run <variant> <name> [run_tempo_tests options]: each run in a fresh directory
+# run <variant> <name> [run_tempo_tests options]: each run in a new directory
 # one level below the build tree, where the tests find ../test/data
 run() {
   local variant=$1 name=$2; shift 2
-  local rd=$build/$variant/run_$name
-  rm -rf "$rd"; mkdir -p "$rd"
+  local rd=$build/$variant/run_$name.$tag
+  mkdir "$rd" || { echo "error: $rd already exists" >&2; failed=1; return; }
   cp "$build/$variant/rundir_tests/run_tempo_tests" "$rd/"
   for f in "$tables"/*; do ln -s "$f" "$rd/"; done
   echo "--- $variant $name: run_tempo_tests $*"
@@ -76,8 +81,8 @@ for variant in cpu gpu; do
   if [ ! -x "$build/$variant/multicolumn_check" ]; then
     echo "--- $variant multicolumn_check: not built (needs the v3.3.0 interface)"; continue
   fi
-  rd=$build/$variant/run_multicolumn
-  rm -rf "$rd"; mkdir -p "$rd"
+  rd=$build/$variant/run_multicolumn.$tag
+  mkdir "$rd" || { echo "error: $rd already exists" >&2; failed=1; continue; }
   for f in "$tables"/*; do ln -s "$f" "$rd/"; done
   echo "--- $variant multicolumn_check"
   if (cd "$rd" && ../multicolumn_check > run.log 2>&1); then
@@ -101,9 +106,11 @@ cmpr "GPU, 1 column vs tile" gpu_c1 gpu_c$NCOLS 3
 cmpr "GPU, whole tile vs one column per block" gpu_c$NCOLS gpu_c${NCOLS}_s1 3
 echo "Expected small differences (GPU math, fused multiply-add): CPU vs GPU."
 cmpr "CPU vs GPU" cpu_c1 gpu_c1 60
-if [ ! -f "$build/gpu/run_multicolumn/mc_state.bin" ]; then
+mc_cpu=$build/cpu/run_multicolumn.$tag/mc_state.bin
+mc_gpu=$build/gpu/run_multicolumn.$tag/mc_state.bin
+if [ ! -f "$mc_cpu" ] || [ ! -f "$mc_gpu" ]; then
   :
-elif cmp -s "$build/cpu/run_multicolumn/mc_state.bin" "$build/gpu/run_multicolumn/mc_state.bin"; then
+elif cmp -s "$mc_cpu" "$mc_gpu"; then
   echo "--- multicolumn_check state: CPU and GPU identical"
 else
   echo "--- multicolumn_check state: CPU and GPU differ (expected at rounding level)"

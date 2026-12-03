@@ -12,6 +12,7 @@ module_mp_tempo.F90
 # Docs
 docs/
 
-# GPU test builds (tools/gpu_port/nvhpc_build.sh)
-build_nvhpc/
-build_pr40/
+# test builds (tools/gpu_port/nvhpc_build.sh, multicolumn_run.sh)
+build_nvhpc*/
+build_pr40*/
+build_mc*/

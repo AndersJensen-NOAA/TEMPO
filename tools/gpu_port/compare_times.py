@@ -3,8 +3,8 @@
 
 Usage: compare_times.py <run.log A> <run.log B>
 
-Meant for the port vs PR 40 as submitted (e.g. build_nvhpc/results.<job>/gpu_c40/run.log
-vs build_pr40/results.<job>/gpu_c40/run.log). PR 40's log has fewer tests and no time
+Meant for the port vs PR 40 as submitted (e.g. <port build dir>/results.<job>/gpu_c40/run.log
+vs <pr40 build dir>/results.<job>/gpu_c40/run.log). PR 40's log has fewer tests and no time
 step in its labels, but its tests are the first ones of the port's, in the same order,
 so the logs are matched line by line for as long as the test names agree.
 """

@@ -2,12 +2,14 @@
 # Build a TEMPO commit (or the working tree) with gfortran as CI does and run
 # multicolumn_check.F90 against it (see that file for what it checks).
 #
-# Usage: multicolumn_run.sh <rev|WORKTREE>
+# Usage: multicolumn_run.sh <rev|WORKTREE> [work_dir]
+#   work_dir  where the build and run go; must not exist yet
+#             (default: a new <repo>/build_mc.<date-time>). Nothing is ever deleted.
 # Environment: TEMPO_TABLES_DIR (required), FC (default gfortran-12, else gfortran)
 set -euo pipefail
 
-if [ $# -ne 1 ]; then
-  sed -n '2,7p' "$0" >&2
+if [ $# -lt 1 ] || [ $# -gt 2 ]; then
+  sed -n '2,9p' "$0" >&2
   exit 2
 fi
 rev=$1
@@ -19,8 +21,10 @@ if [ -z "${FC:-}" ]; then
   FC=$(command -v gfortran-12 || command -v gfortran) || { echo "no gfortran found" >&2; exit 1; }
 fi
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+work=$(realpath -m "${2:-$repo/build_mc.$(date +%Y%m%d-%H%M%S)}")
+if [ -e "$work" ]; then echo "error: $work already exists" >&2; exit 1; fi
+mkdir -p "$work"
+echo "building in $work"
 if [ "$rev" = WORKTREE ]; then
   git -C "$repo" ls-files -co --exclude-standard -z | (cd "$repo" && xargs -0 cp --parents -t "$work")
 else
@@ -35,7 +39,7 @@ grep -q "hailhyperaware_flag" src/module_mp_tempo_driver.F90 && extra="$extra -D
 [ -n "${DEBUG_LOC:-}" ] && extra="$extra -DDEBUG_LOC"
 flags="$extra -g -O0 -fbacktrace -fcheck=all -ffree-line-length-0 -fdefault-real-8 -fdefault-double-8"
 "$FC" $flags -I src "$here/multicolumn_check.F90" libtempo.a -o multicolumn_check
-mkdir -p rundir
+mkdir rundir
 cd rundir
 for f in "$tables"/*; do ln -s "$f" .; done
 ../multicolumn_check

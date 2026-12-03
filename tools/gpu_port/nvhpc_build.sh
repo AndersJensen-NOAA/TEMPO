@@ -7,8 +7,13 @@
 #   module load nvhpc            # check the name with: module avail nvhpc
 #   tools/gpu_port/nvhpc_build.sh [build_dir]
 #
-#   build_dir  where the two builds go (default: <repo>/build_nvhpc, or
-#              <repo>/build_pr40 with SOURCE=pr40); rebuilt from scratch on every call
+#   build_dir  where the two builds go; it must not exist yet, or be empty
+#              (default: a new <repo>/build_nvhpc.<date-time>, or
+#              <repo>/build_pr40.<date-time> with SOURCE=pr40)
+#
+# The script never deletes or overwrites anything: it only creates the build
+# directory and writes inside it, and stops if that directory already has
+# files in it. Your clone is only read. Old builds stay until you remove them.
 #
 # Environment (defaults in brackets):
 #   SOURCE    what to build [WORKTREE]:
@@ -35,7 +40,8 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(git -C "$here" rev-parse --show-toplevel)
 SOURCE=${SOURCE:-WORKTREE}
-if [ "$SOURCE" = pr40 ]; then default_dir=build_pr40; else default_dir=build_nvhpc; fi
+stamp=$(date +%Y%m%d-%H%M%S)
+if [ "$SOURCE" = pr40 ]; then default_dir=build_pr40.$stamp; else default_dir=build_nvhpc.$stamp; fi
 build=$(realpath -m "${1:-$repo/$default_dir}")
 FC=${FC:-nvfortran}
 GPU_ARCH=${GPU_ARCH:-cc90}
@@ -48,7 +54,11 @@ MODFLAG=${MODFLAG:--module}
 command -v "$FC" > /dev/null || { echo "error: $FC not found; load the NVIDIA HPC SDK module first" >&2; exit 1; }
 "$FC" --version | grep -m1 .
 
-rm -rf "$build"
+# never reuse a directory that has anything in it (nothing is ever deleted)
+if [ -e "$build" ] && { [ ! -d "$build" ] || [ -n "$(ls -A "$build")" ]; }; then
+  echo "error: $build already exists and is not empty; give a new directory" >&2
+  exit 1
+fi
 mkdir -p "$build"
 # exclude the build directory from the copied sources when it is inside the clone
 exclude=()
@@ -132,5 +142,6 @@ nwarn=$(grep -c 'NVFORTRAN-[WS]' "$build/gpu/build.log" || true)
 if [ "$nwarn" -gt 0 ]; then echo "note: $nwarn compiler warnings in $build/gpu/build.log"; fi
 echo "OpenACC kernels generated: $(grep -c 'Generating NVIDIA GPU code' "$build/gpu/build.log" || true)"
 echo
-echo "built in $build. Submit the tests with, for example:"
+echo "built in $build"
+echo "Submit the tests with, for example:"
 echo "  sbatch -A <account> -p u1-h100 -q gpu --gpus=h100:1 --export=ALL,BUILD_DIR=$build $here/nvhpc_run.job"

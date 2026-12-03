@@ -19,7 +19,9 @@
 # The test sources print 4-8 significant digits. In a throwaway copy of the
 # tree, every E/ES edit descriptor in test/tests.F90 is widened to ES26.17E3,
 # enough digits to round-trip a double exactly, so identical text output means
-# bit-identical values. Tracked files are never modified.
+# bit-identical values. Tracked files are never modified. The builds go in
+# <out_dir>/build (unit tests and test programs in separate copies), and
+# nothing is ever deleted.
 set -euo pipefail
 
 if [ $# -ne 2 ]; then
@@ -42,21 +44,29 @@ if [ -e "$out_dir" ]; then
 fi
 mkdir -p "$out_dir"
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-
+# copy the sources into a new directory: copy_tree <dir>
+copy_tree() {
+  mkdir -p "$1"
+  if [ "$rev" = WORKTREE ]; then
+    # tracked + untracked (not ignored) files, as they are on disk; out_dir itself is
+    # excluded in case it is inside the clone
+    git -C "$repo" ls-files -co --exclude-standard -z -- . "${exclude[@]}" | \
+      (cd "$repo" && xargs -0 cp --parents -t "$1")
+  else
+    git -C "$repo" archive "$rev" | tar -x -C "$1"
+  fi
+  # Widen output precision: E12.4, 4E12.4, E16.8, ES11.4, ES10.2, ... -> ES26.17E3
+  sed -E -i 's/([0-9]*)(ES|E)[0-9]+\.[0-9]+(E[0-9]+)?/\1ES26.17E3/g' "$1/test/tests.F90"
+}
+exclude=()
+case $out_dir/ in "$repo"/*) exclude=(":(exclude)$(realpath -m --relative-to="$repo" "$out_dir")") ;; esac
 if [ "$rev" = WORKTREE ]; then
-  # tracked + untracked (not ignored) files, as they are on disk
-  git -C "$repo" ls-files -co --exclude-standard -z | \
-    (cd "$repo" && xargs -0 cp --parents -t "$work")
   desc="working tree of $(git -C "$repo" rev-parse --short HEAD)"
 else
-  git -C "$repo" archive "$rev" | tar -x -C "$work"
   desc="$(git -C "$repo" log -1 --format='%h %s' "$rev")"
 fi
-
-# Widen output precision: E12.4, 4E12.4, E16.8, ES11.4, ES10.2, ... -> ES26.17E3
-sed -E -i 's/([0-9]*)(ES|E)[0-9]+\.[0-9]+(E[0-9]+)?/\1ES26.17E3/g' "$work/test/tests.F90"
+work=$out_dir/build/tests
+copy_tree "$work"
 
 {
   echo "source: $desc"
@@ -64,10 +74,11 @@ sed -E -i 's/([0-9]*)(ES|E)[0-9]+\.[0-9]+(E[0-9]+)?/\1ES26.17E3/g' "$work/test/t
   echo "date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 } > "$out_dir/INFO"
 
-cd "$work"
 status=0
 
 if [ -n "${TESTDRIVE_DIR:-}" ]; then
+  copy_tree "$out_dir/build/unit_tests"
+  cd "$out_dir/build/unit_tests"
   if make unit_tests install_unit_tests -f Makefile.gfortran fc="$FC" \
        testdrive_dir="$(realpath "$TESTDRIVE_DIR")" > "$out_dir/build_unit_tests.log" 2>&1; then
     (cd rundir_unit_tests && ./run_unit_tests) > "$out_dir/unit_tests.log" 2>&1 \
@@ -76,8 +87,9 @@ if [ -n "${TESTDRIVE_DIR:-}" ]; then
     echo "unit test build FAILED (see build_unit_tests.log)" | tee -a "$out_dir/INFO"
     status=1
   fi
-  make clean -f Makefile.gfortran > /dev/null 2>&1 || true
 fi
+
+cd "$work"
 
 if ! make tempo_tests install -f Makefile.gfortran fc="$FC" > "$out_dir/build_tests.log" 2>&1; then
   echo "test build FAILED (see build_tests.log)" | tee -a "$out_dir/INFO"

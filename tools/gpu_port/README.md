@@ -11,8 +11,12 @@ Tools for porting the GPU version of TEMPO (NCAR/TEMPO PR 40) onto
 
 The tests print only 4 to 8 significant digits. `bfb_run.sh` widens every
 output format in `test/tests.F90` to 17 significant digits (`ES26.17E3`), in a
-throwaway copy of the tree. That is enough to round-trip a double, so
+copy of the tree under `<out_dir>/build`. That is enough to round-trip a double, so
 identical text means identical bits. Tracked files are never changed.
+
+None of the scripts here deletes or overwrites anything. Each one builds in a
+new directory and stops if that directory already has files in it, so old builds and results stay
+until you remove them yourself.
 
 ## Setup
 
@@ -60,7 +64,8 @@ tools/gpu_port/bfb_compare.py /tmp/ref /tmp/c4s2
 ## Multi-column check
 
 The CI tests use one column, so they never exercise the tiled code.
-`multicolumn_run.sh <rev|WORKTREE>` builds a commit and runs
+`multicolumn_run.sh <rev|WORKTREE> [work_dir]` builds a commit in a new
+directory (default `build_mc.<date-time>` in the clone) and runs
 `multicolumn_check.F90`: a 3 x 2 tile inside a larger memory domain, each
 column with a different perturbed profile and land type, full physics with
 hail, for 30 timesteps and four configurations (aerosol-aware or not,
@@ -100,9 +105,20 @@ node. `nvhpc_run.job` then runs both on one GPU node and compares them:
 ```bash
 module load nvhpc            # name and version: module avail nvhpc
 tools/gpu_port/nvhpc_build.sh
-sbatch -A <account> -p u1-h100 -q gpu --gpus=h100:1 \
-  --export=ALL,BUILD_DIR=$PWD/build_nvhpc tools/gpu_port/nvhpc_run.job
 ```
+
+The build goes in a new directory, `build_nvhpc.<date-time>` in the clone
+(or the directory you pass, which must be new or empty), and the script
+prints the `sbatch` command with that directory as `BUILD_DIR`:
+
+```bash
+sbatch -A <account> -p u1-h100 -q gpu --gpus=h100:1 \
+  --export=ALL,BUILD_DIR=<build dir> tools/gpu_port/nvhpc_run.job
+```
+
+Each job runs in new directories `<build dir>/<cpu|gpu>/run_<run>.<job id>`
+and puts its results in `<build dir>/results.<job id>`, so the same build can be
+run any number of times.
 
 The job's output file (`tempo_gpu.<job id>.out`) has the summary:
 
@@ -120,15 +136,15 @@ The job's output file (`tempo_gpu.<job id>.out`) has the summary:
 
 `SOURCE=pr40` builds NCAR/TEMPO PR 40 (`da72bb2`, fetched from GitHub if
 missing) with `pr40_cpu_bfb_fixes.patch`, which it needs to compile, into
-`build_pr40`. The same job runs it, without the multi-column check (PR 40
+a new `build_pr40.<date-time>`. The same job runs it, without the multi-column check (PR 40
 predates `land_input`). Then compare the times test by test:
 
 ```bash
 SOURCE=pr40 tools/gpu_port/nvhpc_build.sh
 sbatch -A <account> -p u1-h100 -q gpu --gpus=h100:1 \
-  --export=ALL,BUILD_DIR=$PWD/build_pr40 tools/gpu_port/nvhpc_run.job
-tools/gpu_port/compare_times.py build_nvhpc/results.<job>/gpu_c40/run.log \
-  build_pr40/results.<job>/gpu_c40/run.log
+  --export=ALL,BUILD_DIR=<pr40 build dir> tools/gpu_port/nvhpc_run.job
+tools/gpu_port/compare_times.py <port build dir>/results.<job>/gpu_c40/run.log \
+  <pr40 build dir>/results.<job>/gpu_c40/run.log
 ```
 
 PR 40 runs 25 of the port's tests (52 output files instead of 122), so
