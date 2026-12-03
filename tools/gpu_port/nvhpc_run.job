@@ -20,6 +20,9 @@
 #   NCOLS         tile size for the multi-column runs, NCOLS x NCOLS columns [10]
 #   NCOLS_GPU_BIG larger tile for GPU timing only; 0 skips it [40]
 #   NVHPC_MODULE  module to load in the job, e.g. nvhpc/24.5 [none]
+#   TEMPO_TABLES_DIR  directory holding the 4 lookup tables (qr_acr_qg_data_tempo_v3,
+#                 qr_acr_qs_data_tempo_v3, freeze_water_data_tempo_v3, ccn_activate.bin)
+#                 [the directory nvhpc_build.sh used, saved in <BUILD_DIR>/TABLES_DIR]
 #
 # Results: <BUILD_DIR>/results.<job id>/<run>/ (outputs + log); the summary is in
 # the job's output file, tempo_gpu.<job id>.out. Each run works in a new
@@ -33,7 +36,8 @@ build=$(realpath "$BUILD_DIR")
 NCOLS=${NCOLS:-10}
 NCOLS_GPU_BIG=${NCOLS_GPU_BIG:-40}
 [ -x "$build/gpu/rundir_tests/run_tempo_tests" ] || { echo "error: no build in $build; run nvhpc_build.sh first" >&2; exit 1; }
-tables=$(cat "$build/TABLES_DIR")
+# tables directory: TEMPO_TABLES_DIR if set, else the one nvhpc_build.sh used
+if [ -n "${TEMPO_TABLES_DIR:-}" ]; then tables=$(realpath "$TEMPO_TABLES_DIR"); else tables=$(cat "$build/TABLES_DIR"); fi
 compare=$build/bfb_compare.py
 tag=${SLURM_JOB_ID:-local.$(date +%Y%m%d-%H%M%S)}
 results=$build/results.$tag

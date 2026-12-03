@@ -116,6 +116,13 @@ sbatch -A <account> -p u1-h100 -q gpu --gpus=h100:1 \
   --export=ALL,BUILD_DIR=<build dir> tools/gpu_port/nvhpc_run.job
 ```
 
+The programs read 4 lookup tables from their working directory:
+`qr_acr_qg_data_tempo_v3`, `qr_acr_qs_data_tempo_v3`,
+`freeze_water_data_tempo_v3` and `ccn_activate.bin` (from the NCAR/TEMPO
+`tempo_v3.1.0` release). The build downloads them unless `TEMPO_TABLES_DIR`
+names a directory that has them; the job links them into each run directory
+from that same directory, or from `TEMPO_TABLES_DIR` if you set it for the job.
+
 Each job runs in new directories `<build dir>/<cpu|gpu>/run_<run>.<job id>`
 and puts its results in `<build dir>/results.<job id>`, so the same build can be
 run any number of times.
