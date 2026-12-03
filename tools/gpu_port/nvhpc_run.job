@@ -2,7 +2,7 @@
 #SBATCH --job-name=tempo_gpu
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --time=01:00:00
+#SBATCH --time=02:00:00
 #SBATCH --output=tempo_gpu.%j.out
 #
 # Run TEMPO's tests on a GPU node with the two builds from nvhpc_build.sh,
@@ -19,6 +19,9 @@
 #   BUILD_DIR     the directory nvhpc_build.sh built in (required; it prints it)
 #   NCOLS         tile size for the multi-column runs, NCOLS x NCOLS columns [10]
 #   NCOLS_GPU_BIG larger tile for GPU timing only; 0 skips it [40]
+#   NCOLS_S1      tile for the GPU run with one column per block (-s 1), NCOLS_S1 x NCOLS_S1;
+#                 kept small because every column then pays the full kernel-launch cost
+#                 (about 4x the 1-column GPU time for the default 2x2) [2]
 #   NVHPC_MODULE  module to load in the job, e.g. nvhpc/24.5 [none]
 #   TEMPO_TABLES_DIR  directory holding the 4 lookup tables (qr_acr_qg_data_tempo_v3,
 #                 qr_acr_qs_data_tempo_v3, freeze_water_data_tempo_v3, ccn_activate.bin)
@@ -35,6 +38,7 @@ if [ -n "${NVHPC_MODULE:-}" ]; then module load "$NVHPC_MODULE"; fi
 build=$(realpath "$BUILD_DIR")
 NCOLS=${NCOLS:-10}
 NCOLS_GPU_BIG=${NCOLS_GPU_BIG:-40}
+NCOLS_S1=${NCOLS_S1:-2}
 [ -x "$build/gpu/rundir_tests/run_tempo_tests" ] || { echo "error: no build in $build; run nvhpc_build.sh first" >&2; exit 1; }
 # tables directory: TEMPO_TABLES_DIR if set, else the one nvhpc_build.sh used
 if [ -n "${TEMPO_TABLES_DIR:-}" ]; then tables=$(realpath "$TEMPO_TABLES_DIR"); else tables=$(cat "$build/TABLES_DIR"); fi
@@ -100,8 +104,8 @@ run cpu cpu_c1
 run gpu gpu_c1
 run cpu cpu_c$NCOLS -c "$NCOLS"
 run gpu gpu_c$NCOLS -c "$NCOLS"
-run gpu gpu_c${NCOLS}_s1 -c "$NCOLS" -s 1
 if [ "$NCOLS_GPU_BIG" -gt 0 ]; then run gpu gpu_c$NCOLS_GPU_BIG -c "$NCOLS_GPU_BIG"; fi
+run gpu gpu_c${NCOLS_S1}_s1 -c "$NCOLS_S1" -s 1
 
 for variant in cpu gpu; do
   if [ ! -x "$build/$variant/multicolumn_check" ]; then
@@ -131,7 +135,7 @@ echo "=== Comparisons (outputs hold column (1,1) of every run)"
 echo "Expected bit for bit: the same build with different tile or block sizes."
 cmpr "CPU, 1 column vs tile" cpu_c1 cpu_c$NCOLS 3
 cmpr "GPU, 1 column vs tile" gpu_c1 gpu_c$NCOLS 3
-cmpr "GPU, whole tile vs one column per block" gpu_c$NCOLS gpu_c${NCOLS}_s1 3
+cmpr "GPU, whole tile vs one column per block" gpu_c$NCOLS gpu_c${NCOLS_S1}_s1 3
 echo "Expected small differences (GPU math, fused multiply-add): CPU vs GPU."
 cmpr "CPU vs GPU" cpu_c1 gpu_c1 60
 mc_cpu=$build/cpu/run_multicolumn.$tag/mc_state.bin
