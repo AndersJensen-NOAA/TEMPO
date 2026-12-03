@@ -75,6 +75,10 @@ else
     curl -sSfL -o "$tables/$f" "https://github.com/NCAR/TEMPO/releases/download/tempo_v3.1.0/$f"
   done
 fi
+for f in qr_acr_qg_data_tempo_v3 qr_acr_qs_data_tempo_v3 freeze_water_data_tempo_v3 ccn_activate.bin; do
+  [ -s "$tables/$f" ] && [ -r "$tables/$f" ] || { echo "error: table $tables/$f is missing, empty or unreadable" >&2; exit 1; }
+done
+echo "tables: $tables"
 echo "$tables" > "$build/TABLES_DIR"
 cp "$here/bfb_compare.py" "$build/"
 

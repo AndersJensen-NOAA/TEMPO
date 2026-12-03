@@ -45,19 +45,41 @@ cat "$build/INFO"
 nvidia-smi --query-gpu=index,name,driver_version,memory.total --format=csv || echo "warning: nvidia-smi failed"
 echo "CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-unset}"
 
+# the 4 lookup tables the programs read from their working directory
+table_names=(qr_acr_qg_data_tempo_v3 qr_acr_qs_data_tempo_v3 freeze_water_data_tempo_v3 ccn_activate.bin)
+echo "tables: $tables"
+for n in "${table_names[@]}"; do
+  if [ ! -s "$tables/$n" ] || [ ! -r "$tables/$n" ]; then
+    echo "error: table $tables/$n is missing, empty or unreadable" >&2
+    ls -la "$tables" >&2
+    exit 1
+  fi
+done
+
+# link_tables <dir>: link each table into <dir> under its own name, and check it can be read
+link_tables() {
+  local n
+  for n in "${table_names[@]}"; do
+    ln -s "$tables/$n" "$1/$n" || { echo "    error: cannot link $tables/$n into $1" >&2; return 1; }
+    [ -r "$1/$n" ] || { echo "    error: $1/$n is not readable" >&2; ls -la "$1" >&2; return 1; }
+  done
+}
+
 failed=0
+declare -A ok=()   # runs that finished
 # run <variant> <name> [run_tempo_tests options]: each run in a new directory
 # one level below the build tree, where the tests find ../test/data
 run() {
   local variant=$1 name=$2; shift 2
   local rd=$build/$variant/run_$name.$tag
-  mkdir "$rd" || { echo "error: $rd already exists" >&2; failed=1; return; }
-  cp "$build/$variant/rundir_tests/run_tempo_tests" "$rd/"
-  for f in "$tables"/*; do ln -s "$f" "$rd/"; done
   echo "--- $variant $name: run_tempo_tests $*"
+  mkdir "$rd" || { echo "    error: cannot create $rd" >&2; failed=1; return; }
+  cp "$build/$variant/rundir_tests/run_tempo_tests" "$rd/" || { echo "    error: cannot copy the program into $rd" >&2; failed=1; return; }
+  link_tables "$rd" || { echo "    skipped: tables not available in $rd"; failed=1; return; }
   local t0=$SECONDS
   if (cd "$rd" && ./run_tempo_tests "$@" > run.log 2>&1); then
     echo "    finished in $((SECONDS - t0)) s"
+    ok[$name]=1
   else
     echo "    FAILED after $((SECONDS - t0)) s; last lines of $rd/run.log:"; tail -15 "$rd/run.log" | sed 's/^/    /'
     failed=1
@@ -82,11 +104,12 @@ for variant in cpu gpu; do
     echo "--- $variant multicolumn_check: not built (needs the v3.3.0 interface)"; continue
   fi
   rd=$build/$variant/run_multicolumn.$tag
-  mkdir "$rd" || { echo "error: $rd already exists" >&2; failed=1; continue; }
-  for f in "$tables"/*; do ln -s "$f" "$rd/"; done
   echo "--- $variant multicolumn_check"
+  mkdir "$rd" || { echo "    error: cannot create $rd" >&2; failed=1; continue; }
+  link_tables "$rd" || { echo "    skipped: tables not available in $rd"; failed=1; continue; }
   if (cd "$rd" && ../multicolumn_check > run.log 2>&1); then
     echo "    $(tail -1 "$rd/run.log")"
+    ok[multicolumn_$variant]=1
   else
     echo "    FAILED; last lines of $rd/run.log:"; tail -15 "$rd/run.log" | sed 's/^/    /'
     failed=1
@@ -96,6 +119,7 @@ done
 
 cmpr() {
   echo "--- $1: $2 vs $3"
+  if [ -z "${ok[$2]:-}" ] || [ -z "${ok[$3]:-}" ]; then echo "    not compared: a run failed"; return; fi
   python3 "$compare" "$results/$2" "$results/$3" | sed 's/^/    /' | tail -${4:-25}
 }
 echo
@@ -108,8 +132,8 @@ echo "Expected small differences (GPU math, fused multiply-add): CPU vs GPU."
 cmpr "CPU vs GPU" cpu_c1 gpu_c1 60
 mc_cpu=$build/cpu/run_multicolumn.$tag/mc_state.bin
 mc_gpu=$build/gpu/run_multicolumn.$tag/mc_state.bin
-if [ ! -f "$mc_cpu" ] || [ ! -f "$mc_gpu" ]; then
-  :
+if [ -z "${ok[multicolumn_cpu]:-}" ] || [ -z "${ok[multicolumn_gpu]:-}" ]; then
+  echo "--- multicolumn_check state: not compared (a run failed or was not built)"
 elif cmp -s "$mc_cpu" "$mc_gpu"; then
   echo "--- multicolumn_check state: CPU and GPU identical"
 else
