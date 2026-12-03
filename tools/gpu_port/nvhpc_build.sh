@@ -64,19 +64,34 @@ mkdir -p "$build"
 exclude=()
 case $build/ in "$repo"/*) exclude=(":(exclude)$(realpath -m --relative-to="$repo" "$build")") ;; esac
 
-# runtime tables
+# runtime tables, with their sizes in the tempo_v3.1.0 release
+declare -A table_size=([qr_acr_qg_data_tempo_v3]=674697960 [qr_acr_qs_data_tempo_v3]=43764192 \
+  [freeze_water_data_tempo_v3]=254944800 [ccn_activate.bin]=35288)
+release=https://github.com/NCAR/TEMPO/releases/download/tempo_v3.1.0
 if [ -n "${TEMPO_TABLES_DIR:-}" ]; then
   tables=$(realpath "$TEMPO_TABLES_DIR")
+  downloaded=0
 else
   tables=$build/tables
   mkdir -p "$tables"
-  for f in qr_acr_qg_data_tempo_v3 qr_acr_qs_data_tempo_v3 freeze_water_data_tempo_v3 ccn_activate.bin; do
-    echo "downloading $f"
-    curl -sSfL -o "$tables/$f" "https://github.com/NCAR/TEMPO/releases/download/tempo_v3.1.0/$f"
+  for f in "${!table_size[@]}"; do
+    echo "downloading $f from $release"
+    curl -sSfL --retry 3 --retry-delay 5 -o "$tables/$f" "$release/$f" || {
+      echo "error: could not download $f; if this node has no internet access, download the" >&2
+      echo "  4 tables elsewhere and set TEMPO_TABLES_DIR to their directory" >&2
+      exit 1; }
   done
+  downloaded=1
 fi
-for f in qr_acr_qg_data_tempo_v3 qr_acr_qs_data_tempo_v3 freeze_water_data_tempo_v3 ccn_activate.bin; do
+for f in "${!table_size[@]}"; do
   [ -s "$tables/$f" ] && [ -r "$tables/$f" ] || { echo "error: table $tables/$f is missing, empty or unreadable" >&2; exit 1; }
+  size=$(stat -L -c %s "$tables/$f")
+  if [ "$size" != "${table_size[$f]}" ]; then
+    if [ $downloaded = 1 ]; then
+      echo "error: downloaded $f is $size bytes, expected ${table_size[$f]} (incomplete download?)" >&2; exit 1
+    fi
+    echo "warning: $tables/$f is $size bytes; the tempo_v3.1.0 release file is ${table_size[$f]}" >&2
+  fi
 done
 echo "tables: $tables"
 echo "$tables" > "$build/TABLES_DIR"
