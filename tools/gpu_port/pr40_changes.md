@@ -84,3 +84,45 @@ Validated on CPU (bit for bit with rc.1) and with gfortran `-fopenacc` on
 the host (bit for bit with rc.1, multi-column tiles included). Neither
 checks device data movement or GPU races at run time; that needs the
 nvfortran run (`nvhpc_build.sh`, `nvhpc_run.job`).
+
+## G. Equivalence with tempo_v3.3.0-rc.1 on CPU
+
+Science: no differences from rc.1 (`4df316e`). Checked by:
+
+- the CI tests (122 outputs) and `multicolumn_check`, bit for bit with rc.1;
+- `options_check.F90`, which runs 19 combinations of options and
+  optional arguments that the CI tests do not reach: `th`/`pii`,
+  aerosol- or hail-aware off, `hailhyperaware`,
+  `refl10cm_from_melting`, `ml_for_nc`, `ml_for_bl_nc` with
+  `qc_bl`/`qcfrac_bl`, cloud condensation off, diagnostic aerosols,
+  semi-Lagrangian sedimentation, BL and radiation tendencies,
+  `qcfrac`/`qifrac`, `turn_off_micro`, no `land_input`, first-step
+  initialization, and surface emissions. Every prognostic and diagnostic
+  is bit for bit with rc.1 (gfortran 12 at `-O0 -fcheck=all`);
+- a routine-by-routine comparison with rc.1: the routines that differ have
+  only GPU restructuring (block loops, directives), and the outputs above
+  confirm they give the same numbers.
+
+CPU with OpenMP, in an MPAS-like test: 4096 columns, threads each calling
+`tempo_run` on their own range of cells, gfortran 12 `-O2 -fopenmp`, 4 cores.
+
+- Results are bit for bit with rc.1, and identical with 1, 2 or 4 threads
+  and with 4 or 256 tiles.
+- Threads scale the same as rc.1: 1 thread 5.24 s (rc.1) vs 5.38 s
+  (branch); 4 threads 1.46 s vs 1.57 s; 256 tiles 1.53 s vs 1.56 s
+  (averages of 3 runs).
+- `tempo_run` executes 4.5% fewer instructions than rc.1 (callgrind).
+- Neither version needs more than 128 KB of stack per OpenMP thread.
+- New module state:
+  - the tendency workspace, `!$omp threadprivate` and grown only when a
+    larger tile arrives;
+  - the ML and `ta_na`/`ta_ww` arrays, which are read-only constants
+    (`save, protected`; module variables are saved anyway).
+- No new `save` in any procedure. The ML data is set up once in
+  `tempo_init`, as in rc.1.
+- On CPU the driver packs and runs one column at a time, as rc.1 does.
+
+`threadprivate` takes effect only when TEMPO itself is compiled with OpenMP
+(`-qopenmp`/`-fopenmp`), as MPAS and WRF do when built with OpenMP. A
+TEMPO library built without OpenMP and then called from OpenMP threads
+would share the tendency workspace between threads.

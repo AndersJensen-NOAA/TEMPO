@@ -76,6 +76,21 @@ MC_STATE_OUT=/tmp/new.bin tools/gpu_port/multicolumn_run.sh WORKTREE
 cmp /tmp/rc.bin /tmp/new.bin
 ```
 
+## Options check
+
+`options_check.F90` runs 19 combinations of options and optional arguments
+that the CI tests do not reach (see section G of `pr40_changes.md`). It
+writes every prognostic and diagnostic to `opts_state.bin`, for comparing two
+builds with `cmp`. Build it in each source tree with the same flags, run it
+from a directory one level below the tree (it reads
+`../test/data/mpas_59lev_test.txt`, and the 4 tables must be in the run
+directory), then compare:
+
+```bash
+make libtempo.a -f Makefile.gfortran
+gfortran -O0 -ffree-line-length-0 -fdefault-real-8 -fdefault-double-8 -I src tools/gpu_port/options_check.F90 libtempo.a -o options_check
+```
+
 ## GPU test with the NVIDIA HPC SDK
 
 `nvhpc_build.sh` builds the tests twice with nvfortran, for the CPU and with
