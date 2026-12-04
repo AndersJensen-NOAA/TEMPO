@@ -3856,6 +3856,7 @@ module module_mp_tempo_main
     logical, dimension(:), intent(in) :: l_qi !! cloud ice present
     real(wp), dimension(:), intent(in) :: cf_rhi !! critical relative humidity for ice cloud fraction
     real(wp) :: rate_max, tempc, xni, xnc, rime_autoconv_ratio, ssati_nuc, ssatw_nuc, new_ice_frac
+    real(wp) :: w_pdf, rhi_hi, hom_frac, rhi_loc, ssatw_loc
     integer :: k, nz, idx_in, idx_r, idx_r1, idx_tc, idx_c, idx_n
 
     nz = size(qv)
@@ -3939,7 +3940,23 @@ module module_mp_tempo_main
         !> freezing of aqueous aerosols is based on [Koop et al. (2000)](https://doi.org/10.1038/35020537)
         xni = ns(k)+ni(k) + (tend%pni_rfz(k)+tend%pni_wfz(k)+tend%pni_inu(k))*dt
         if (present(nwfa1d)) then
-          if ((xni <= max_ni) .and.(temp(k) < 238._wp) .and. (ssati(k) >= 0.4_wp)) then
+          if (cldfra .and. .not. l_qi(k)) then
+            ! with cloud fraction on and no ice in the grid box, homogeneous freezing happens in
+            ! the moist part of the top-hat PDF (half-width w = 1 - cf_rhi) where the local RHi
+            ! exceeds 1.4: it uses the mean local supersaturation of that part (converted to
+            ! water supersaturation) and is scaled by that part's fraction of the grid box
+            w_pdf = 1._wp - cf_rhi(k)
+            rhi_hi = ssati(k) + 1._wp + w_pdf
+            if ((xni <= max_ni) .and. (temp(k) < 238._wp) .and. (rhi_hi > 1.4_wp)) then
+              hom_frac = min((rhi_hi - 1.4_wp)/(2._wp*w_pdf), 1._wp)
+              rhi_loc = 0.5_wp*(max(1.4_wp, ssati(k) + 1._wp - w_pdf) + rhi_hi)
+              ssatw_loc = rhi_loc*(ssatw(k) + 1._wp)/(ssati(k) + 1._wp) - 1._wp
+              xnc = koop_nucleation(temp(k), ssatw_loc, nwfa(k), dt)
+              tend%pni_iha(k) = xnc*odt*hom_frac
+              tend%pri_iha(k) = min(real(rate_max, kind=dp), xm0i*0.1_wp*tend%pni_iha(k))
+              tend%pni_iha(k) = tend%pri_iha(k)/(xm0i*0.1_wp)
+            endif
+          elseif ((xni <= max_ni) .and.(temp(k) < 238._wp) .and. (ssati(k) >= 0.4_wp)) then
             xnc = koop_nucleation(temp(k), ssatw(k), nwfa(k), dt)
             tend%pni_iha(k) = xnc*odt
             tend%pri_iha(k) = min(real(rate_max, kind=dp), xm0i*0.1_wp*tend%pni_iha(k))
@@ -3955,8 +3972,6 @@ module module_mp_tempo_main
             (1._wp + demott_nuc_ssati)) / (2._wp*(1._wp-cf_rhi(k))), 1._wp))
           tend%pni_inu(k) = tend%pni_inu(k) * new_ice_frac
           tend%pri_inu(k) = tend%pri_inu(k) * new_ice_frac
-          tend%pni_iha(k) = tend%pni_iha(k) * new_ice_frac
-          tend%pri_iha(k) = tend%pri_iha(k) * new_ice_frac
         endif
         tend%pri_wfz(k) = tend%pri_wfz(k) * qcfrac1d(k)
         tend%pni_wfz(k) = tend%pni_wfz(k) * qcfrac1d(k)
