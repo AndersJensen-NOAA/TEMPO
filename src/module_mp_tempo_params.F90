@@ -130,10 +130,8 @@ module module_mp_tempo_params
   real(wp), parameter :: cloud_fraction_rh_pbl_water = 0.99 !! critical relative humidity for cloud fraction in the pbl over oceans
   real(wp), parameter :: cf_low = 0.05 !! minimum cloud fraction (must be > 0)
   real(wp), parameter :: cf_ice_snow = 0.95 !! ice fraction above which cloud ice converts to snow and deposits onto snow
-  real(wp), parameter :: cf_ice_ascent_max = cf_ice_snow - 0.01_wp !! largest ice fraction the assumed ascent may grow to
   real(wp), parameter :: rhi_subl_margin = 0.01_wp !! ice in cloud sublimates only below RHi = cloud_fraction_rhi + this margin
   real(wp), parameter :: rhi_ascent_margin = 0.011_wp !! assumed ascent deposits only down to RHi = cloud_fraction_rhi + this margin (> rhi_subl_margin)
-  real(wp), parameter :: re_ice_ascent = 50.e-6_wp !! crystals formed in the assumed ascent are no smaller than the mean crystal of an exponential distribution with this effective radius \([m]\)
 
   ! parameters that should NOT be changed -----------------------------------------------------------------
   integer, parameter :: table_sp = real32 !! precision for lookup tables (machine independent)
