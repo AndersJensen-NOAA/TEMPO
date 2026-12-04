@@ -4,7 +4,7 @@ module module_mp_tempo_main
   use module_mp_tempo_params, only : wp, sp, dp, &
     min_qv, roverrv, rdry, r1, r2, nt_c_max, nt_c_min, t0, nrhg, rho_g, cloud_fraction_rh, cloud_fraction_rh_pbl_water, &
     meters3_to_liters, eps, aero_max, nwfa_default, nifa_default, cf_low, xm0i, lsub, cloud_fraction_rhi, &
-    nt_c_l, nt_c_o
+    nt_c_l, nt_c_o, cf_ice_snow, cf_ice_ascent_max, rhi_subl_margin, rhi_ascent_margin, re_ice_ascent
   use module_mp_tempo_utils, only : get_nuc, get_constant_cloud_number, snow_moments, calc_rslf, calc_rsif
   use module_mp_tempo_diags, only : reflectivity_10cm, effective_radius, max_hail_diam, &
     freezing_rain
@@ -65,7 +65,7 @@ module module_mp_tempo_main
       prw_vcd, pnc_wcd, prv_rev, pnr_rev, & ! condensation/evaporation
       pna_rca, pna_sca, pna_gca, pnd_rcd, pnd_scd, pnd_gcd, & ! aerosol
       prw_sgi, prw_sbl, prw_slw, prw_sge, pnc_sgs, pnc_sbl, & ! cloud fraction
-      pra_sgi, pra_sbl, pra_slw, pra_sge, pra_ini, prw_ini, pni_ini, & ! cloud fraction
+      pra_sgi, pra_sbl, pra_slw, pra_sge, pra_ini, prw_ini, pni_ini, pni_ias, pni_isf, & ! cloud fraction
       pra_wcd, pra_ide, pra_ifs, pra_wsd, pra_isb, pra_iml, pra_wfz ! cloud fraction only
   end type
 
@@ -164,7 +164,7 @@ module module_mp_tempo_main
     integer :: substeps_sedi, ktop_sedi, n !! sedimentation substepping variables
     real(wp) :: semi_sedi_factor !! semi-lagrangian sedimentation factor
 
-    real(dp), target, dimension(kts:kte, 102) :: tend_work !! array to store tendencies
+    real(dp), target, dimension(kts:kte, 104) :: tend_work !! array to store tendencies
     
     ! local variables
     real(wp) :: tempc, tc0, odt, hgt, hgt_cf, sgs_nc, uval
@@ -323,6 +323,8 @@ module module_mp_tempo_main
     tend%pra_isb => tend_work(:, 100)
     tend%pra_iml => tend_work(:, 101)
     tend%pra_wfz => tend_work(:, 102)
+    tend%pni_ias => tend_work(:, 103)
+    tend%pni_isf => tend_work(:, 104)
 
     ! zero out all mp tendencies
     tend_work = 0._dp
@@ -748,7 +750,7 @@ module module_mp_tempo_main
    ! cloud fraction
    if (cf_on) then
     call ice_cloud_fraction(dz1d, temp, cf_rhi, l_qi, rho, qv, qvsi, qi1d, l_qs, qs1d, ssati, qia1d, &
-      qca1d, qiten_bl1d, qiten, w1d, ocp, tend, dt, odt)
+      qca1d, qiten_bl1d, qiten, w1d, ocp, ni1d, tend, dt, odt)
 
     call liquid_cloud_fraction(cf_rh=cf_rh, temp=temp, pres=pres, dz1d=dz1d, l_qc=l_qc, l_qr=l_qr, rho=rho, qv=qv, &
       qvs=qvs, qc1d=qc1d, nc1d=nc1d, qcfrac1d=qca1d, w1d=w1d, lvap=lvap, ocp=ocp, &
@@ -797,7 +799,7 @@ module module_mp_tempo_main
       ! prw_ini is deposition onto existing ice and adds no crystals; where the ice fraction
       ! expands (pra_ini), the new cloudy area gets the existing in-cloud number concentration
       tend%pni_ini(k) = ni1d(k)/max(qia1d(k), cf_low) * tend%pra_ini(k)
-      niten(k) = niten(k) + tend%pni_ini(k)
+      niten(k) = niten(k) + tend%pni_ini(k) + tend%pni_ias(k)
 
       if(ri(k) > r1) then
          ! autoconversion of ice to snow and of cloud water to rain does not change the cloud
@@ -812,6 +814,10 @@ module module_mp_tempo_main
            qi_grid_after = ri(k)*qia1d(k)
            tend%pra_ide(k) = (sqrt(qi_grid_after/(qi_grid_after + subl_loss)) - 1._wp) * odt * qia1d(k)
            qifracten(k) = qifracten(k) + tend%pra_ide(k)
+           ! the crystals in the area lost to sublimation go with it (in-cloud number times the
+           ! area lost), beyond those already removed with the sublimated mass (pni_ide)
+           tend%pni_isf(k) = min(0._dp, ni1d(k)/max(qia1d(k), cf_low)*tend%pra_ide(k) - tend%pni_ide(k))
+           niten(k) = niten(k) + tend%pni_isf(k)
          endif
       endif
       
@@ -2924,16 +2930,17 @@ module module_mp_tempo_main
 
 
   subroutine ice_cloud_fraction(dz1d, temp, cf_rhi, l_qi, rho, qv, qvsi, qi1d, l_qs, qs1d, ssati, qifrac1d, &
-      qcfrac1d, qiten_bl1d, qiten, w1d, ocp, tend, dt, odt)
-    use module_mp_tempo_params, only : rv, eps, lsub, demott_nuc_ssati
+      qcfrac1d, qiten_bl1d, qiten, w1d, ocp, ni1d, tend, dt, odt)
+    use module_mp_tempo_params, only : rv, eps, lsub, demott_nuc_ssati, am_i
 
     real(wp), intent(in) :: dt, odt
     real(wp), dimension(:), intent(in) :: dz1d, temp, rho, qv, qvsi, ssati, qi1d, qs1d, qifrac1d, &
-      qcfrac1d, w1d, ocp, qiten_bl1d, qiten, cf_rhi
+      qcfrac1d, w1d, ocp, qiten_bl1d, qiten, cf_rhi, ni1d
     logical, dimension(:), intent(in) :: l_qi, l_qs
     type(ty_tend), intent(inout) :: tend
     real(wp) :: orho, omega, dqsdti, al, bs, sd, qi_mean, qtot_mean, ls_cond, &
-      term1, term2, gterm, qifrac_, qi_, ssati_total, w_tmp, dep_rate, frac_rate, dep_max
+      term1, term2, gterm, qifrac_, qi_, ssati_total, w_tmp, dep_rate, frac_rate, dep_max, &
+      w_assumed_frac, rhi_dep
     integer :: k, nz
 
     nz = size(rho)
@@ -2970,6 +2977,9 @@ module module_mp_tempo_main
           endif
           if (qs1d(k) > qi1d(k)) w_tmp = 0._wp
           
+          ! part of the forcing that comes from the assumed (not resolved) ascent
+          w_assumed_frac = 0._wp
+          if (w_tmp > w1d(k)) w_assumed_frac = 1._wp - max(w1d(k), 0._wp)/w_tmp
           w_tmp = max(w1d(k), w_tmp)
           
           omega = -9.8_wp * w_tmp * rho(k)
@@ -2984,7 +2994,10 @@ module module_mp_tempo_main
           ls_cond = -al * dqsdti * (omega*orho*ocp(k))
           ssati_total = (qv(k)) / qvsi(k)          
 
-          if (ssati_total > (cf_rhi(k)) .and. ssati(k) < 0._wp) then             
+          ! deposition stops just above the RHi where ice in cloud may sublimate
+          ! (cf_rhi + rhi_subl_margin, in ice_processes), so the two never act in the same step
+          rhi_dep = cf_rhi(k) + rhi_ascent_margin
+          if (ssati_total > rhi_dep .and. ssati(k) < 0._wp) then             
              qi_ = qi1d(k)
              if ((abs(sd) > 1.e-6_wp) .and. qi_ > r1) then
                 qifrac_ = qifrac1d(k)
@@ -2995,13 +3008,28 @@ module module_mp_tempo_main
                 ! large-scale forcing
                 dep_rate = max(qifrac_*ls_cond, 0._wp)
                 frac_rate = max(gterm*ls_cond, 0._wp)
-                ! the gate above requires qv > cf_rhi*qvsi; within the step, deposition may
+                ! the gate above requires qv > rhi_dep*qvsi; within the step, deposition may
                 ! only bring vapor down to that threshold (otherwise, at long time steps, it can
-                ! remove more vapor than exists and the qv floor in the final update creates water)
-                dep_max = max(0._wp, (qv(k) - cf_rhi(k)*qvsi(k))*odt - real(tend%prw_ini(k), kind=wp))
+                ! remove more vapor than exists and the qv floor in the final update creates water).
+                ! The latent heat of the deposit raises qvsi, so the limit solves
+                ! qv - dq = rhi_dep*(qvsi + dqsdti*lsub/cp*dq)
+                dep_max = max(0._wp, (qv(k) - rhi_dep*qvsi(k))*odt - real(tend%prw_ini(k), kind=wp)) / &
+                  (1._wp + rhi_dep*dqsdti*lsub*ocp(k))
                 if (dep_rate > dep_max) then
                   frac_rate = frac_rate * dep_max/dep_rate
                   dep_rate = dep_max
+                endif
+                ! the assumed ascent may not grow the ice fraction past the fraction where
+                ! ice-to-snow conversion switches on (cf_ice_snow)
+                if (w_assumed_frac > 0._wp) then
+                  frac_rate = min(frac_rate, max(frac_rate*(1._wp-w_assumed_frac), (cf_ice_ascent_max-qifrac_)*odt))
+                endif
+                ! deposition from the assumed ascent forms new crystals at the existing mean crystal
+                ! mass, but no smaller than the mean crystal of an exponential distribution with
+                ! r_e = re_ice_ascent (m = 6 am_i (r_e/1.5)^3), so it adds ice without growing crystals
+                if (w_assumed_frac > 0._wp .and. ni1d(k) > 0._wp) then
+                  tend%pni_ias(k) = w_assumed_frac*dep_rate / &
+                    max(qi_/ni1d(k), 6._wp*am_i*(re_ice_ascent/1.5_wp)**3)
                 endif
                 tend%pra_ini(k) = tend%pra_ini(k) + frac_rate
                 tend%prw_ini(k) = tend%prw_ini(k) + dep_rate
@@ -4091,7 +4119,7 @@ module module_mp_tempo_main
           tend%pri_ide(k) = c_cube*t1_subl(k)*diffu(k)*ssati(k)*rvs &
                *oig1*cig(5)*ni(k)*ilami(k)
           
-          if (cldfra .and. ssati(k) >= cf_rhi(k)-0.99_wp) then
+          if (cldfra .and. ssati(k) >= cf_rhi(k)-1._wp+rhi_subl_margin) then
              tend%pri_ide(k) = max(tend%pri_ide(k), 0._dp)
           endif
           
@@ -4114,7 +4142,7 @@ module module_mp_tempo_main
           endif
           tend%pri_ide(k) = tend%pri_ide(k) * qifrac1d(k)
           tend%pni_ide(k) = tend%pni_ide(k) * qifrac1d(k)
-          if (qifrac1d(k) > 0.95) then
+          if (qifrac1d(k) > cf_ice_snow) then
              tend%prs_ide(k) = tend%prs_ide(k) * qifrac1d(k)
           else
              tend%prs_ide(k) = 0.             
@@ -4122,7 +4150,7 @@ module module_mp_tempo_main
           
           ! conversion of cloud ice to snow
           if ((idx_i == ntb_i) .or. (xdi >  5.0_wp*d0s)) then
-             if (qifrac1d(k) > 0.95) then
+             if (qifrac1d(k) > cf_ice_snow) then
                tend%prs_iau(k) = ri(k)*.99_wp*odt * qifrac1d(k)
                tend%pni_iau(k) = ni(k)*.95_wp*odt * qifrac1d(k)
              endif
@@ -4130,7 +4158,7 @@ module module_mp_tempo_main
             tend%prs_iau(k) = 0._dp
             tend%pni_iau(k) = 0._dp
           else
-            if (qifrac1d(k) > 0.95) then            
+            if (qifrac1d(k) > cf_ice_snow) then            
               tend%prs_iau(k) = tps_iaus(idx_i,idx_i1)*odt * qifrac1d(k)
               tend%prs_iau(k) = min(real(ri(k)*.99_wp*odt, kind=dp), tend%prs_iau(k))
               tend%pni_iau(k) = tni_iaus(idx_i,idx_i1)*odt * qifrac1d(k)
