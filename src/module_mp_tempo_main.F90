@@ -4,7 +4,7 @@ module module_mp_tempo_main
   use module_mp_tempo_params, only : wp, sp, dp, &
     min_qv, roverrv, rdry, r1, r2, nt_c_max, nt_c_min, t0, nrhg, rho_g, cloud_fraction_rh, cloud_fraction_rh_pbl_water, &
     meters3_to_liters, eps, aero_max, nwfa_default, nifa_default, cf_low, xm0i, lsub, cloud_fraction_rhi, &
-    nt_c_l, nt_c_o, cf_ice_snow, rhi_subl_margin, rhi_ascent_margin
+    nt_c_l, nt_c_o, cf_ice_snow_start, rhi_subl_margin, rhi_ascent_margin
   use module_mp_tempo_utils, only : get_nuc, get_constant_cloud_number, snow_moments, calc_rslf, calc_rsif
   use module_mp_tempo_diags, only : reflectivity_10cm, effective_radius, max_hail_diam, &
     freezing_rain
@@ -2973,8 +2973,6 @@ module module_mp_tempo_main
           else
              w_tmp = 0.2
           endif
-          if (qs1d(k) > qi1d(k)) w_tmp = 0._wp
-          
           w_tmp = max(w1d(k), w_tmp)
           
           omega = -9.8_wp * w_tmp * rho(k)
@@ -4079,7 +4077,7 @@ module module_mp_tempo_main
     logical, intent(in) :: cldfra !! prognostic cloud fraction on
     real(dp), dimension(:), intent(in) :: ilami, smoe, smof, smo1, ilamr, ilamg, ilamh
     integer, dimension(:), intent(in) :: idx
-    real(wp) :: xdi, xmi, oxmi, c_snow, rate_max, otemp, rvs, t2_qg_sd, rime_autoconv_ratio
+    real(wp) :: xdi, xmi, oxmi, c_snow, rate_max, otemp, rvs, t2_qg_sd, rime_autoconv_ratio, snow_ramp
     real(dp) :: lamr, n0_r, n0_g, n0_h
     integer :: k, nz, idx_i, idx_i1
     real(wp), dimension(:), allocatable :: t1_subl
@@ -4123,30 +4121,28 @@ module module_mp_tempo_main
             tend%prs_ide(k) = (1.0_dp-tpi_ide(idx_i,idx_i1))*tend%pri_ide(k)
             tend%pri_ide(k) = tpi_ide(idx_i,idx_i1)*tend%pri_ide(k)
           endif
-          tend%pri_ide(k) = tend%pri_ide(k) * qifrac1d(k)
+          ! ice-to-snow conversion and the share of deposition that goes to snow ramp in with the
+          ! ice fraction, from none at cf_ice_snow_start to full strength at 1; the share of the
+          ! deposition that does not go to snow stays with the cloud ice
+          snow_ramp = 1._wp
+          if (cldfra) snow_ramp = max(0._wp, min(1._wp, &
+            (qifrac1d(k) - cf_ice_snow_start) / (1._wp - cf_ice_snow_start)))
+          tend%pri_ide(k) = (tend%pri_ide(k) + (1._wp-snow_ramp)*tend%prs_ide(k)) * qifrac1d(k)
           tend%pni_ide(k) = tend%pni_ide(k) * qifrac1d(k)
-          if (qifrac1d(k) > cf_ice_snow) then
-             tend%prs_ide(k) = tend%prs_ide(k) * qifrac1d(k)
-          else
-             tend%prs_ide(k) = 0.             
-          endif
+          tend%prs_ide(k) = tend%prs_ide(k) * snow_ramp * qifrac1d(k)
           
           ! conversion of cloud ice to snow
           if ((idx_i == ntb_i) .or. (xdi >  5.0_wp*d0s)) then
-             if (qifrac1d(k) > cf_ice_snow) then
-               tend%prs_iau(k) = ri(k)*.99_wp*odt * qifrac1d(k)
-               tend%pni_iau(k) = ni(k)*.95_wp*odt * qifrac1d(k)
-             endif
+             tend%prs_iau(k) = ri(k)*.99_wp*odt * qifrac1d(k) * snow_ramp
+             tend%pni_iau(k) = ni(k)*.95_wp*odt * qifrac1d(k) * snow_ramp
           elseif (xdi < 0.1_wp*d0s) then
             tend%prs_iau(k) = 0._dp
             tend%pni_iau(k) = 0._dp
           else
-            if (qifrac1d(k) > cf_ice_snow) then            
-              tend%prs_iau(k) = tps_iaus(idx_i,idx_i1)*odt * qifrac1d(k)
-              tend%prs_iau(k) = min(real(ri(k)*.99_wp*odt, kind=dp), tend%prs_iau(k))
-              tend%pni_iau(k) = tni_iaus(idx_i,idx_i1)*odt * qifrac1d(k)
-              tend%pni_iau(k) = min(real(ni(k)*.95_wp*odt, kind=dp), tend%pni_iau(k))
-            endif
+            tend%prs_iau(k) = tps_iaus(idx_i,idx_i1)*odt * qifrac1d(k) * snow_ramp
+            tend%prs_iau(k) = min(real(ri(k)*.99_wp*odt, kind=dp), tend%prs_iau(k))
+            tend%pni_iau(k) = tni_iaus(idx_i,idx_i1)*odt * qifrac1d(k) * snow_ramp
+            tend%pni_iau(k) = min(real(ni(k)*.95_wp*odt, kind=dp), tend%pni_iau(k))
           endif
 
           ! snow collecting cloud ice assumes di << ds and vti ~ 0
