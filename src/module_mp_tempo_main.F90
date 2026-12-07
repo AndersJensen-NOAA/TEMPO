@@ -4,7 +4,8 @@ module module_mp_tempo_main
   use module_mp_tempo_params, only : wp, sp, dp, &
     min_qv, roverrv, rdry, r1, r2, nt_c_max, nt_c_min, t0, nrhg, rho_g, cloud_fraction_rh, cloud_fraction_rh_pbl_water, &
     meters3_to_liters, eps, aero_max, nwfa_default, nifa_default, cf_low, xm0i, lsub, cloud_fraction_rhi, &
-    nt_c_l, nt_c_o, cf_ice_snow_start, rhi_subl_margin, rhi_ascent_margin
+    nt_c_l, nt_c_o, cf_ice_snow_start, rhi_subl_margin, rhi_ascent_margin, cf_rhi_min, &
+    ascent_lapse_zero, ascent_lapse_full
   use module_mp_tempo_utils, only : get_nuc, get_constant_cloud_number, snow_moments, calc_rslf, calc_rsif
   use module_mp_tempo_diags, only : reflectivity_10cm, effective_radius, max_hail_diam, &
     freezing_rain
@@ -171,6 +172,9 @@ module module_mp_tempo_main
     real(wp) :: cf_avail, cf_pos, cf_neg, cf_ratio !! limiter for the liquid cloud fraction sinks
     real(wp) :: subl_loss, qi_grid_after !! ice sublimation fraction update
     real(wp), dimension(kts:kte) :: cf_rh, cf_rhi
+    real(wp), dimension(kts:kte) :: ascent_scale !! strength of the assumed ascent from the local lapse rate (0 to 1)
+    real(wp) :: lapse, dz_lapse
+    integer :: k_lo, k_hi
     real(wp), dimension(kts:kte) :: hail_fraction
     logical :: do_micro, supersaturated, above_cloud_fraction_rh, local_first_step, is_ocean
     integer :: k, nz
@@ -401,7 +405,7 @@ module module_mp_tempo_main
       hgt = hgt + dz1d(k)
       
       if (dz1d(k) > 100._wp .and. temp(k) > (t0 - 68._wp)) then
-         cf_rhi(k) = cloud_fraction_rhi - dz1d(k)*0.0001_wp
+         cf_rhi(k) = max(cloud_fraction_rhi - dz1d(k)*0.0001_wp, cf_rhi_min)
       endif
 
       if (hgt < hgt_cf) then
@@ -748,8 +752,24 @@ module module_mp_tempo_main
 
    ! cloud fraction
    if (cf_on) then
+    ! the assumed ascent stands for unresolved vertical motion, which static stability suppresses:
+    ! it has full strength where the lapse rate (centered over the neighboring levels) is at least
+    ! ascent_lapse_full, decreases linearly to none at ascent_lapse_zero, and is off in more stable
+    ! layers (lower stratosphere, inversions)
+    do k = 1, nz
+      k_lo = max(k-1, 1)
+      k_hi = min(k+1, nz)
+      ascent_scale(k) = 1._wp
+      if (k_hi > k_lo) then
+        dz_lapse = sum(dz1d(k_lo:k_hi)) - 0.5_wp*(dz1d(k_lo) + dz1d(k_hi))
+        lapse = (temp(k_lo) - temp(k_hi)) / dz_lapse
+        ascent_scale(k) = max(0._wp, min(1._wp, &
+          (lapse - ascent_lapse_zero) / (ascent_lapse_full - ascent_lapse_zero)))
+      endif
+    enddo
+
     call ice_cloud_fraction(dz1d, temp, cf_rhi, l_qi, rho, qv, qvsi, qi1d, l_qs, qs1d, ssati, qia1d, &
-      qca1d, qiten_bl1d, qiten, w1d, ocp, tend, dt, odt)
+      qca1d, qiten_bl1d, qiten, w1d, ocp, ascent_scale, tend, dt, odt)
 
     call liquid_cloud_fraction(cf_rh=cf_rh, temp=temp, pres=pres, dz1d=dz1d, l_qc=l_qc, l_qr=l_qr, rho=rho, qv=qv, &
       qvs=qvs, qc1d=qc1d, nc1d=nc1d, qcfrac1d=qca1d, w1d=w1d, lvap=lvap, ocp=ocp, &
@@ -2929,12 +2949,12 @@ module module_mp_tempo_main
 
 
   subroutine ice_cloud_fraction(dz1d, temp, cf_rhi, l_qi, rho, qv, qvsi, qi1d, l_qs, qs1d, ssati, qifrac1d, &
-      qcfrac1d, qiten_bl1d, qiten, w1d, ocp, tend, dt, odt)
-    use module_mp_tempo_params, only : rv, eps, lsub, demott_nuc_ssati
+      qcfrac1d, qiten_bl1d, qiten, w1d, ocp, ascent_scale, tend, dt, odt)
+    use module_mp_tempo_params, only : rv, eps, lsub, demott_nuc_ssati, ascent_min_qfz
 
     real(wp), intent(in) :: dt, odt
     real(wp), dimension(:), intent(in) :: dz1d, temp, rho, qv, qvsi, ssati, qi1d, qs1d, qifrac1d, &
-      qcfrac1d, w1d, ocp, qiten_bl1d, qiten, cf_rhi
+      qcfrac1d, w1d, ocp, qiten_bl1d, qiten, cf_rhi, ascent_scale
     logical, dimension(:), intent(in) :: l_qi, l_qs
     type(ty_tend), intent(inout) :: tend
     real(wp) :: orho, omega, dqsdti, al, bs, sd, qi_mean, qtot_mean, ls_cond, &
@@ -2973,6 +2993,10 @@ module module_mp_tempo_main
           else
              w_tmp = 0.2
           endif
+          ! weaker in stable layers, and none for a trace of ice (in-cloud ice + snow below
+          ! ascent_min_qfz), which it would otherwise turn into a full cloud
+          w_tmp = w_tmp * ascent_scale(k)
+          if ((qi1d(k)+qs1d(k))/max(qifrac1d(k), cf_low) < ascent_min_qfz) w_tmp = 0._wp
           w_tmp = max(w1d(k), w_tmp)
           
           omega = -9.8_wp * w_tmp * rho(k)
@@ -2992,7 +3016,9 @@ module module_mp_tempo_main
           rhi_dep = cf_rhi(k) + rhi_ascent_margin
           if (ssati_total > rhi_dep .and. ssati(k) < 0._wp) then             
              qi_ = qi1d(k)
-             if ((abs(sd) > 1.e-6_wp) .and. qi_ > r1) then
+             ! (the saturation deficit test is relative to saturation, so the assumed ascent
+             ! stops at the same RHi at all temperatures)
+             if ((abs(sd) > 1.e-2_wp*qvsi(k)) .and. qi_ > r1) then
                 qifrac_ = qifrac1d(k)
                 term1 = ((1._wp-qifrac_)**2*qifrac_**2/qi_) + (qifrac_**2*(1._wp-qifrac_)**2/sd)
                 term2 = (1._wp-qifrac_)**2 + qifrac_**2

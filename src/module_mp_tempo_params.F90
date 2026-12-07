@@ -129,6 +129,10 @@ module module_mp_tempo_params
   real(wp), parameter :: cloud_fraction_rhi = 0.87 !! critical relative humidity for ice cloud fraction
   real(wp), parameter :: cloud_fraction_rh_pbl_water = 0.99 !! critical relative humidity for cloud fraction in the pbl over oceans
   real(wp), parameter :: cf_low = 0.05 !! minimum cloud fraction (must be > 0)
+  real(wp), parameter :: cf_rhi_min = 0.7_wp !! lowest critical RHi for ice cloud fraction (the layer-depth reduction stops here)
+  real(wp), parameter :: ascent_min_qfz = 1.e-7_wp !! minimum in-cloud ice + snow mixing ratio for the assumed ascent \([kg\, kg^{-1}]\)
+  real(wp), parameter :: ascent_lapse_zero = 1.e-3_wp !! lapse rate at and below which there is no assumed ascent (stable layers, stratosphere) \([K\, m^{-1}]\)
+  real(wp), parameter :: ascent_lapse_full = 4.e-3_wp !! lapse rate from which the assumed ascent has full strength \([K\, m^{-1}]\)
   real(wp), parameter :: cf_ice_snow_start = 0.8_wp !! ice fraction where ice-to-snow conversion and deposition onto snow start; they ramp linearly to full strength at fraction 1
   real(wp), parameter :: rhi_subl_margin = 0.01_wp !! ice in cloud sublimates only below RHi = cloud_fraction_rhi + this margin
   real(wp), parameter :: rhi_ascent_margin = 0.011_wp !! assumed ascent deposits only down to RHi = cloud_fraction_rhi + this margin (> rhi_subl_margin)
