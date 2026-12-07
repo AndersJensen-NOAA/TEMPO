@@ -5,7 +5,7 @@ module module_mp_tempo_main
     min_qv, roverrv, rdry, r1, r2, nt_c_max, nt_c_min, t0, nrhg, rho_g, cloud_fraction_rh, cloud_fraction_rh_pbl_water, &
     meters3_to_liters, eps, aero_max, nwfa_default, nifa_default, cf_low, xm0i, lsub, cloud_fraction_rhi, &
     nt_c_l, nt_c_o, cf_ice_snow_start, rhi_subl_margin, rhi_ascent_margin, cf_rhi_min, &
-    ascent_lapse_zero, ascent_lapse_full
+    ascent_lapse_zero, ascent_lapse_full, iwc_min_cloud
   use module_mp_tempo_utils, only : get_nuc, get_constant_cloud_number, snow_moments, calc_rslf, calc_rsif
   use module_mp_tempo_diags, only : reflectivity_10cm, effective_radius, max_hail_diam, &
     freezing_rain
@@ -66,7 +66,7 @@ module module_mp_tempo_main
       prw_vcd, pnc_wcd, prv_rev, pnr_rev, & ! condensation/evaporation
       pna_rca, pna_sca, pna_gca, pnd_rcd, pnd_scd, pnd_gcd, & ! aerosol
       prw_sgi, prw_sbl, prw_slw, prw_sge, pnc_sgs, pnc_sbl, & ! cloud fraction
-      pra_sgi, pra_sbl, pra_slw, pra_sge, pra_ini, prw_ini, pni_ini, pni_isf, & ! cloud fraction
+      pra_sgi, pra_sbl, pra_slw, pra_sge, pra_ini, prw_ini, pni_ini, pni_ias, pni_isf, & ! cloud fraction
       pra_wcd, pra_ide, pra_ifs, pra_wsd, pra_isb, pra_iml, pra_wfz ! cloud fraction only
   end type
 
@@ -165,7 +165,7 @@ module module_mp_tempo_main
     integer :: substeps_sedi, ktop_sedi, n !! sedimentation substepping variables
     real(wp) :: semi_sedi_factor !! semi-lagrangian sedimentation factor
 
-    real(dp), target, dimension(kts:kte, 103) :: tend_work !! array to store tendencies
+    real(dp), target, dimension(kts:kte, 104) :: tend_work !! array to store tendencies
     
     ! local variables
     real(wp) :: tempc, tc0, odt, hgt, hgt_cf, sgs_nc, uval
@@ -174,6 +174,7 @@ module module_mp_tempo_main
     real(wp), dimension(kts:kte) :: cf_rh, cf_rhi
     real(wp), dimension(kts:kte) :: ascent_scale !! strength of the assumed ascent from the local lapse rate (0 to 1)
     real(wp) :: lapse, dz_lapse
+    real(wp), dimension(kts:kte) :: t1_dep, zero_ssati !! thermodynamic factor of ice deposition at ice saturation
     integer :: k_lo, k_hi
     real(wp), dimension(kts:kte) :: hail_fraction
     logical :: do_micro, supersaturated, above_cloud_fraction_rh, local_first_step, is_ocean
@@ -328,6 +329,7 @@ module module_mp_tempo_main
     tend%pra_iml => tend_work(:, 101)
     tend%pra_wfz => tend_work(:, 102)
     tend%pni_isf => tend_work(:, 103)
+    tend%pni_ias => tend_work(:, 104)
 
     ! zero out all mp tendencies
     tend_work = 0._dp
@@ -768,8 +770,11 @@ module module_mp_tempo_main
       endif
     enddo
 
+    zero_ssati = 0._wp
+    call get_t1_subl(rho, temp, qvsi, tcond, diffu, zero_ssati, t1_dep)
+
     call ice_cloud_fraction(dz1d, temp, cf_rhi, l_qi, rho, qv, qvsi, qi1d, l_qs, qs1d, ssati, qia1d, &
-      qca1d, qiten_bl1d, qiten, w1d, ocp, ascent_scale, tend, dt, odt)
+      qca1d, qiten_bl1d, qiten, w1d, ocp, ascent_scale, ni1d, ni, ilami, diffu, t1_dep, tend, dt, odt)
 
     call liquid_cloud_fraction(cf_rh=cf_rh, temp=temp, pres=pres, dz1d=dz1d, l_qc=l_qc, l_qr=l_qr, rho=rho, qv=qv, &
       qvs=qvs, qc1d=qc1d, nc1d=nc1d, qcfrac1d=qca1d, w1d=w1d, lvap=lvap, ocp=ocp, &
@@ -818,7 +823,7 @@ module module_mp_tempo_main
       ! prw_ini is deposition onto existing ice and adds no crystals; where the ice fraction
       ! expands (pra_ini), the new cloudy area gets the existing in-cloud number concentration
       tend%pni_ini(k) = ni1d(k)/max(qia1d(k), cf_low) * tend%pra_ini(k)
-      niten(k) = niten(k) + tend%pni_ini(k)
+      niten(k) = niten(k) + tend%pni_ini(k) + tend%pni_ias(k)
 
       if(ri(k) > r1) then
          ! autoconversion of ice to snow and of cloud water to rain does not change the cloud
@@ -1215,6 +1220,10 @@ module module_mp_tempo_main
     if (cf_on .and. present(qifrac1d)) then
       qifrac1d = qia1d
       where(qi1d <= 1.e-12_wp) qifrac1d = 0._wp
+      ! an ice cloud has at least iwc_min_cloud of in-cloud ice; thinner ice (e.g. what is left
+      ! after the ice has fallen out or turned into snow) covers only the part of the grid box it
+      ! could fill at that content. The ice mass is unchanged.
+      qifrac1d = min(qifrac1d, rho*qi1d/iwc_min_cloud)
     endif
 
     call snow_check_and_update(rho, l_qs, qs1d, rs, qsten, dt, odt)
@@ -2949,16 +2958,19 @@ module module_mp_tempo_main
 
 
   subroutine ice_cloud_fraction(dz1d, temp, cf_rhi, l_qi, rho, qv, qvsi, qi1d, l_qs, qs1d, ssati, qifrac1d, &
-      qcfrac1d, qiten_bl1d, qiten, w1d, ocp, ascent_scale, tend, dt, odt)
-    use module_mp_tempo_params, only : rv, eps, lsub, demott_nuc_ssati, ascent_min_qfz
+      qcfrac1d, qiten_bl1d, qiten, w1d, ocp, ascent_scale, ni1d, ni, ilami, diffu, t1_dep, tend, dt, odt)
+    use module_mp_tempo_params, only : rv, eps, lsub, demott_nuc_ssati, ascent_min_qfz, c_cube, oig1, cig, &
+      max_ni
 
     real(wp), intent(in) :: dt, odt
     real(wp), dimension(:), intent(in) :: dz1d, temp, rho, qv, qvsi, ssati, qi1d, qs1d, qifrac1d, &
-      qcfrac1d, w1d, ocp, qiten_bl1d, qiten, cf_rhi, ascent_scale
+      qcfrac1d, w1d, ocp, qiten_bl1d, qiten, cf_rhi, ascent_scale, ni1d, ni, diffu, t1_dep
+    real(dp), dimension(:), intent(in) :: ilami
     logical, dimension(:), intent(in) :: l_qi, l_qs
     type(ty_tend), intent(inout) :: tend
     real(wp) :: orho, omega, dqsdti, al, bs, sd, qi_mean, qtot_mean, ls_cond, &
-      term1, term2, gterm, qifrac_, qi_, ssati_total, w_tmp, dep_rate, frac_rate, dep_max, rhi_dep
+      term1, term2, gterm, qifrac_, qi_, ssati_total, w_tmp, dep_rate, frac_rate, dep_max, rhi_dep, &
+      inv_tau, dep_old
     integer :: k, nz
 
     nz = size(rho)
@@ -3037,6 +3049,19 @@ module module_mp_tempo_main
                 if (dep_rate > dep_max) then
                   frac_rate = frac_rate * dep_max/dep_rate
                   dep_rate = dep_max
+                endif
+                ! the existing crystals can only take up vapor at their diffusional growth rate:
+                ! the excess relaxes with the phase relaxation time 1/inv_tau of the in-cloud
+                ! crystals (the cloud ice deposition rate per unit supersaturation in
+                ! ice_processes) times the ice fraction. The rest of the deposit forms new crystals
+                ! (pni_ias) with the mass of a newly nucleated crystal (xm0i), standing in for
+                ! nucleation in the unresolved ascent, so the assumed ascent adds ice as small
+                ! crystals instead of growing a few crystals to large sizes
+                inv_tau = qifrac_*c_cube*t1_dep(k)*diffu(k)*oig1*cig(5)*ni(k)*real(ilami(k), kind=wp)
+                dep_old = dep_max*(1._wp - exp(-inv_tau*dt))
+                if (dep_rate > dep_old) then
+                  tend%pni_ias(k) = min((dep_rate - dep_old)/xm0i, &
+                    max(0._wp, max_ni*qifrac_/rho(k) - ni1d(k))*odt)
                 endif
                 tend%pra_ini(k) = tend%pra_ini(k) + frac_rate
                 tend%prw_ini(k) = tend%prw_ini(k) + dep_rate
