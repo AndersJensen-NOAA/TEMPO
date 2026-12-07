@@ -2959,7 +2959,7 @@ module module_mp_tempo_main
 
   subroutine ice_cloud_fraction(dz1d, temp, cf_rhi, l_qi, rho, qv, qvsi, qi1d, l_qs, qs1d, ssati, qifrac1d, &
       qcfrac1d, qiten_bl1d, qiten, w1d, ocp, ascent_scale, ni1d, ni, ilami, diffu, t1_dep, tend, dt, odt)
-    use module_mp_tempo_params, only : rv, eps, lsub, demott_nuc_ssati, ascent_min_qfz, c_cube, oig1, cig, &
+    use module_mp_tempo_params, only : rv, eps, lsub, demott_nuc_ssati, ascent_min_qfz, c_cube, oig1, cig, ascent_w_max, ascent_xm_factor, &
       max_ni
 
     real(wp), intent(in) :: dt, odt
@@ -3004,6 +3004,10 @@ module module_mp_tempo_main
              w_tmp = max(0.2 - 0.19 * (10**(-0.0056969*(dz1d(k)-100.))), 0.01)             
           else
              w_tmp = 0.2
+          endif
+          ! the profile above is for an assumed ascent of 0.2 m/s; scale it to ascent_w_max
+          if (ascent_w_max /= 0.2_wp) then
+             w_tmp = w_tmp * ascent_w_max/0.2_wp
           endif
           ! weaker in stable layers, and none for a trace of ice (in-cloud ice + snow below
           ! ascent_min_qfz), which it would otherwise turn into a full cloud
@@ -3054,13 +3058,13 @@ module module_mp_tempo_main
                 ! the excess relaxes with the phase relaxation time 1/inv_tau of the in-cloud
                 ! crystals (the cloud ice deposition rate per unit supersaturation in
                 ! ice_processes) times the ice fraction. The rest of the deposit forms new crystals
-                ! (pni_ias) with the mass of a newly nucleated crystal (xm0i), standing in for
+                ! (pni_ias) with ascent_xm_factor times the mass of a newly nucleated crystal (xm0i), standing in for
                 ! nucleation in the unresolved ascent, so the assumed ascent adds ice as small
                 ! crystals instead of growing a few crystals to large sizes
                 inv_tau = qifrac_*c_cube*t1_dep(k)*diffu(k)*oig1*cig(5)*ni(k)*real(ilami(k), kind=wp)
                 dep_old = dep_max*(1._wp - exp(-inv_tau*dt))
                 if (dep_rate > dep_old) then
-                  tend%pni_ias(k) = min((dep_rate - dep_old)/xm0i, &
+                  tend%pni_ias(k) = min((dep_rate - dep_old)/(ascent_xm_factor*xm0i), &
                     max(0._wp, max_ni*qifrac_/rho(k) - ni1d(k))*odt)
                 endif
                 tend%pra_ini(k) = tend%pra_ini(k) + frac_rate

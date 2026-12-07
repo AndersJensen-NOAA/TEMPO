@@ -133,6 +133,8 @@ module module_mp_tempo_params
   real(wp), parameter :: ascent_min_qfz = 1.e-7_wp !! minimum in-cloud ice + snow mixing ratio for the assumed ascent \([kg\, kg^{-1}]\)
   real(wp), parameter :: ascent_lapse_zero = 1.e-3_wp !! lapse rate at and below which there is no assumed ascent (stable layers, stratosphere) \([K\, m^{-1}]\)
   real(wp), parameter :: ascent_lapse_full = 4.e-3_wp !! lapse rate from which the assumed ascent has full strength \([K\, m^{-1}]\)
+  real(wp), parameter :: ascent_w_max = 0.2_wp !! speed of the assumed ascent for ice cloud fraction in layers deeper than 500 m (thinner layers get less) \([m\, s^{-1}]\)
+  real(wp), parameter :: ascent_xm_factor = 2._wp !! mass of the new crystals formed by the assumed ascent, as a multiple of xm0i
   real(wp), parameter :: iwc_min_cloud = 1.e-7_wp !! minimum in-cloud ice water content of an ice cloud; thinner ice covers less of the box \([kg\, m^{-3}]\)
   real(wp), parameter :: cf_ice_snow_start = 0.8_wp !! ice fraction where ice-to-snow conversion and deposition onto snow start; they ramp linearly to full strength at fraction 1
   real(wp), parameter :: rhi_subl_margin = 0.01_wp !! ice in cloud sublimates only below RHi = cloud_fraction_rhi + this margin
