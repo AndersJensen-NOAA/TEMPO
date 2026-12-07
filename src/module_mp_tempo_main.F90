@@ -4,7 +4,7 @@ module module_mp_tempo_main
   use module_mp_tempo_params, only : wp, sp, dp, &
     min_qv, roverrv, rdry, r1, r2, nt_c_max, nt_c_min, t0, nrhg, rho_g, cloud_fraction_rh, cloud_fraction_rh_pbl_water, &
     meters3_to_liters, eps, aero_max, nwfa_default, nifa_default, cf_low, xm0i, lsub, cloud_fraction_rhi, &
-    nt_c_l, nt_c_o, cf_ice_snow_start, rhi_subl_margin, rhi_ascent_margin, cf_rhi_min, &
+    nt_c_l, nt_c_o, cf_ice_snow_start, rhi_subl_margin, rhi_ascent_margin, cf_rhi_min, cf_rhi_dz_slope, &
     ascent_lapse_zero, ascent_lapse_full, iwc_min_cloud
   use module_mp_tempo_utils, only : get_nuc, get_constant_cloud_number, snow_moments, calc_rslf, calc_rsif
   use module_mp_tempo_diags, only : reflectivity_10cm, effective_radius, max_hail_diam, &
@@ -407,7 +407,7 @@ module module_mp_tempo_main
       hgt = hgt + dz1d(k)
       
       if (dz1d(k) > 100._wp .and. temp(k) > (t0 - 68._wp)) then
-         cf_rhi(k) = max(cloud_fraction_rhi - dz1d(k)*0.0001_wp, cf_rhi_min)
+         cf_rhi(k) = max(cloud_fraction_rhi - dz1d(k)*cf_rhi_dz_slope, cf_rhi_min)
       endif
 
       if (hgt < hgt_cf) then
