@@ -97,6 +97,12 @@ run() {
   cp "$rd/run.log" "$results/$name/"
 }
 
+# tempo_main keeps about 90 tile-sized arrays on the stack (about 40 KB per column), and the
+# tests add about 7 KB per column, so an 8 MB stack holds only about 170 columns. Raise the
+# limit for the large GPU tiles.
+ulimit -s unlimited 2> /dev/null || ulimit -s "$(ulimit -Hs)" 2> /dev/null || true
+echo "stack limit: $(ulimit -s)"
+
 # the GPU runs print a per-kernel time summary at exit (shows the kernels ran on the GPU)
 export NVCOMPILER_ACC_TIME=1
 
