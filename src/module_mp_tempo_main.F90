@@ -146,7 +146,7 @@ module module_mp_tempo_main
     real(wp), dimension(kts:kte) :: rc, ri, rr, rs, rg, rb, rh, qh1d !! local microphysical variables
     real(wp), dimension(kts:kte) :: ni, nr, nc, ng, nh, nwfa, nifa !! local microphysics variables
     real(wp), dimension(kts:kte), target :: qia1d, qca1d !! local cloud ice / liquid fraction
-    real(wp), dimension(:), pointer :: qca_opt, qia_opt, one_opt !! fraction arguments, disassociated (absent) when cloud fraction is off
+    real(wp), dimension(:), pointer :: qca_opt, qia_opt !! fraction arguments, disassociated (absent) when cloud fraction is off
     logical :: cf_on !! run prognostic cloud fraction scheme
 
     real(dp), dimension(kts:kte) :: ilamc, ilami, ilamr, ilamg, ilamh !! inverse lambda
@@ -154,8 +154,6 @@ module module_mp_tempo_main
     real(dp), dimension(kts:kte) :: smob, smo2, smo1, smo0, smoc, smoe, smof, smog, ns, smoz !! snow moments
     
     real(wp), dimension(kts:kte) :: xrx, xnx !! temporary arrays
-    real(wp), dimension(kts:kte), target :: xqcfrac !! temporary arrays
-    real(wp), dimension(kts:kte) :: frac_sedi_scratch !! discarded tendency from cloud fraction sedimentation
     real(wp) :: cf_overhang !! ice cloud overhanging clear air below (PC2 eq. 14)
     real(wp), dimension(kts:kte) :: qia_start !! ice fraction before the fall-streak update
     real(wp), dimension(kts:kte) :: frac_before !! liquid fraction before sedimentation
@@ -431,34 +429,16 @@ module module_mp_tempo_main
       call init_ice_friendly_aerosols(dz1d, nifa)
     endif 
 
-    ! cloud fraction: when the scheme is off, fractions are 1 and the optional fraction
-    ! arguments to the check/update and sedimentation routines are passed as absent
-    qca1d = 1._wp
-    qia1d = 1._wp
-    xqcfrac = 1._wp
-    frac_sedi_scratch = 0._wp
-    nullify(qca_opt, qia_opt, one_opt)
-    l_pbl_src = .false.
-    qca_src = 0._wp
+    call init_cloud_fraction(cf_on, qc1d, l_pbl_cld, qca1d, qia1d, qcfrac1d, qifrac1d)
+    ! the check routines set the fraction to 0 where there is no cloud and divide by it where
+    ! there is, so with cloud fraction off they get no fraction at all (absent argument)
+    nullify(qca_opt, qia_opt)
     if (cf_on) then
-      if (present(qcfrac1d) .and. present(qifrac1d)) then
-        ! cloud fraction (set it 1 everywhere and let cloud_fraction_check figure it out later),
-        ! except where the PBL scheme reports partial cloud and there is no cloud water: the
-        ! subgrid PBL cloud source sets the fraction there, starting from clear
-        if (sum(qcfrac1d) < eps) then
-          qcfrac1d = 1._wp
-          if (present(qcfrac_bl1d)) then
-            where (qcfrac_bl1d > 0.05_wp .and. qc1d <= r1) qcfrac1d = 0._wp
-          endif
-        endif
-        if (sum(qifrac1d) < eps) qifrac1d = 1._wp
-      endif
-      if (present(qcfrac1d)) qca1d = qcfrac1d
-      if (present(qifrac1d)) qia1d = qifrac1d
       qca_opt => qca1d
       qia_opt => qia1d
-      one_opt => xqcfrac
     endif
+    l_pbl_src = .false.
+    qca_src = 0._wp
 
     call aerosol_check_and_update(rho=rho, nwfa1d=nwfa1d, nifa1d=nifa1d, &
       nwfa=nwfa, nifa=nifa, nwfaten=nwfaten, nifaten=nifaten, dt=dt)
@@ -1126,7 +1106,7 @@ module module_mp_tempo_main
       ! fraction updated in place only (see ice above)
       if (cf_on) then
         frac_before = qca1d
-        call sedimentation(xr=qca1d, vt=vtrc, dz1d=dz1d, rho=rho, xten=frac_sedi_scratch, limit=cf_low, &
+        call sedimentation(xr=qca1d, vt=vtrc, dz1d=dz1d, rho=rho, limit=cf_low, &
           steps=substeps_sedi, ktop_sedi=ktop_sedi, dt=dt)
         tend%pra_wsd = (qca1d - frac_before)*odt
       endif
@@ -1220,9 +1200,9 @@ module module_mp_tempo_main
     endif
 
       
-    ! tendencies are grid-mean but to avoid calculation of in-cloud mass and number
-    ! set a dummy cloud fraction to 1
-    call cloud_check_and_update(rho=rho, l_qc=l_qc, qc1d=qc1d, nc1d=nc1d, qcfrac1d=one_opt, &
+    ! tendencies are grid-mean: no fraction is passed, so the final check works with
+    ! grid-mean mass and number
+    call cloud_check_and_update(rho=rho, l_qc=l_qc, qc1d=qc1d, nc1d=nc1d, &
       ncsave=ncsave, rc=rc, nc=nc, qcten=qcten, ncten=ncten, ilamc=ilamc, mvd_c=mvd_c, &
       dt=dt, odt=odt)
     
@@ -1233,8 +1213,7 @@ module module_mp_tempo_main
 
     call rain_check_and_update(rho, l_qr, qr1d, nr1d, rr, nr, qrten, nrten, ilamr, mvd_r, dt, odt) 
 
-    xqcfrac = 1._wp
-    call ice_check_and_update(rho=rho, l_qi=l_qi, qifrac1d=one_opt, qi1d=qi1d, ni1d=ni1d, &
+    call ice_check_and_update(rho=rho, l_qi=l_qi, qi1d=qi1d, ni1d=ni1d, &
       ri=ri, ni=ni, qiten=qiten, niten=niten, ilami=ilami, dt=dt, odt=odt)
     
     if (cf_on .and. present(qifrac1d)) then
@@ -2326,10 +2305,11 @@ module module_mp_tempo_main
     real(wp), intent(in) :: dt
     integer, intent(in) :: steps
     integer, intent(in), optional :: ktop_sedi
-    real(wp), dimension(:), intent(inout) :: xr, xten
+    real(wp), dimension(:), intent(inout) :: xr
+    real(wp), dimension(:), intent(inout), optional :: xten !! absent: update xr only (cloud fraction)
     real(wp), dimension(:), intent(in) :: dz1d, rho
     real(wp), dimension(:), intent(in) :: vt
-    real(wp), dimension(:), intent(in), optional :: qifrac1d    
+    real(wp), dimension(:), intent(in), optional :: qifrac1d
     real(wp), intent(in) :: limit
     real(wp), intent(inout), optional :: precip
     real(wp) :: odz, orho
@@ -2348,13 +2328,13 @@ module module_mp_tempo_main
     k = nz
     odz = 1._wp/dz1d(k)
     orho = 1._wp/rho(k)
-    xten(k) = xten(k) - sed_r(k)*odz*(1._wp/real(steps, kind=wp))*orho
+    if (present(xten)) xten(k) = xten(k) - sed_r(k)*odz*(1._wp/real(steps, kind=wp))*orho
     xr(k) = max(limit, xr(k) - sed_r(k)*odz*dt*(1._wp/real(steps, kind=wp)))
 
     do k = ktop, 1, -1
       odz = 1._wp/dz1d(k)
       orho = 1._wp/rho(k)
-      xten(k) = xten(k) + (sed_r(k+1)-sed_r(k))*odz*(1._wp/real(steps, kind=wp))*orho
+      if (present(xten)) xten(k) = xten(k) + (sed_r(k+1)-sed_r(k))*odz*(1._wp/real(steps, kind=wp))*orho
       xr(k) = max(limit, xr(k) + (sed_r(k+1)-sed_r(k))*odz*dt*(1._wp/real(steps, kind=wp)))
     enddo
 
@@ -3098,6 +3078,38 @@ module module_mp_tempo_main
     endif
     enddo 
   end subroutine ice_cloud_fraction
+
+
+  subroutine init_cloud_fraction(cf_on, qc1d, l_pbl_cld, qca1d, qia1d, qcfrac1d, qifrac1d)
+    !! local liquid (qca1d) and ice (qia1d) cloud fractions at the start of the step
+    !!
+    !! cloud fraction off: both are 1 everywhere and stay 1, so in-cloud amounts equal
+    !! grid-mean amounts
+    !! cloud fraction on: they start from the model's fractions (qcfrac1d, qifrac1d). When
+    !! those are all zero (first step, or a restart without them), they are set to 1 and
+    !! cloud_fraction_check works out the fraction from the cloud water or ice later, except
+    !! where the PBL scheme reports partial cloud and there is no cloud water: the subgrid
+    !! PBL cloud source sets the fraction there, starting from clear
+    logical, intent(in) :: cf_on
+    real(wp), dimension(:), intent(in) :: qc1d
+    logical, dimension(:), intent(in) :: l_pbl_cld
+    real(wp), dimension(:), intent(out) :: qca1d, qia1d
+    real(wp), dimension(:), intent(inout), optional :: qcfrac1d, qifrac1d
+
+    qca1d = 1._wp
+    qia1d = 1._wp
+    if (.not. cf_on) return
+
+    if (present(qcfrac1d) .and. present(qifrac1d)) then
+      if (sum(qcfrac1d) < eps) then
+        qcfrac1d = 1._wp
+        where (l_pbl_cld .and. qc1d <= r1) qcfrac1d = 0._wp
+      endif
+      if (sum(qifrac1d) < eps) qifrac1d = 1._wp
+    endif
+    if (present(qcfrac1d)) qca1d = qcfrac1d
+    if (present(qifrac1d)) qia1d = qifrac1d
+  end subroutine init_cloud_fraction
 
 
   subroutine set_critical_rh(dz1d, temp, pres, l_pbl_cld, cf_rh, cf_rhi, hpbl1d, land1d)
