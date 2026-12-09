@@ -22,7 +22,10 @@
 #                         GitHub if missing) plus pr40_cpu_bfb_fixes.patch, which
 #                         it needs to compile; for comparing GPU speed with the port
 #               <rev>     any git revision of this clone
-#   FC        Fortran compiler [nvfortran]
+#   TEMPO_FC  Fortran compiler [nvfortran]. The usual FC variable is ignored:
+#             compiler modules set it (an Intel module sets FC=ifx), and a
+#             compiler without OpenACC would build the GPU variant for the CPU.
+#             A compiler other than nvfortran needs ALLOW_NON_NVHPC=1.
 #   GPU_ARCH  -gpu= target; login nodes have no GPU, so it must be given [cc90 = H100]
 #   OPT       optimization [-O2]
 #   NVTX      1 = add NVTX ranges for Nsight Systems (links -lnvhpcwrapnvtx) [0]
@@ -43,7 +46,7 @@ SOURCE=${SOURCE:-WORKTREE}
 stamp=$(date +%Y%m%d-%H%M%S)
 if [ "$SOURCE" = pr40 ]; then default_dir=build_pr40.$stamp; else default_dir=build_nvhpc.$stamp; fi
 build=$(realpath -m "${1:-$repo/$default_dir}")
-FC=${FC:-nvfortran}
+FC=${TEMPO_FC:-nvfortran}
 GPU_ARCH=${GPU_ARCH:-cc90}
 OPT=${OPT:--O2}
 NVTX=${NVTX:-0}
@@ -52,7 +55,13 @@ PROMOTE=${PROMOTE:--r8}
 MODFLAG=${MODFLAG:--module}
 
 command -v "$FC" > /dev/null || { echo "error: $FC not found; load the NVIDIA HPC SDK module first" >&2; exit 1; }
-"$FC" --version | grep -m1 .
+fc_version=$("$FC" --version 2>&1 | grep -m1 .)
+echo "$fc_version"
+if [[ $fc_version != *nvfortran* ]] && [ "${ALLOW_NON_NVHPC:-0}" != 1 ]; then
+  echo "error: $FC is not nvfortran, so the GPU build would run on the CPU." >&2
+  echo "       Load the NVIDIA HPC SDK module (or set TEMPO_FC to nvfortran's path)." >&2
+  exit 1
+fi
 
 # never reuse a directory that has anything in it (nothing is ever deleted)
 if [ -e "$build" ] && { [ ! -d "$build" ] || [ -n "$(ls -A "$build")" ]; }; then

@@ -164,7 +164,7 @@ physics, so do not compare them with the port's.
 
 `NVTX=1 tools/gpu_port/nvhpc_build.sh` adds NVTX ranges for Nsight Systems.
 The scripts were tested only with gfortran in place of nvfortran, with
-`FC=gfortran-14 ACC_FLAGS=-fopenacc MODFLAG=-J`
+`TEMPO_FC=gfortran-14 ALLOW_NON_NVHPC=1 ACC_FLAGS=-fopenacc MODFLAG=-J`
 `PROMOTE="-fdefault-real-8 -fdefault-double-8 -ffree-line-length-0"`.
 
 ## Status of the port

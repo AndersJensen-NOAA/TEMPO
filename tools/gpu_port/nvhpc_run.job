@@ -40,6 +40,12 @@ NCOLS=${NCOLS:-10}
 NCOLS_GPU_BIG=${NCOLS_GPU_BIG:-40}
 NCOLS_S1=${NCOLS_S1:-2}
 [ -x "$build/gpu/rundir_tests/run_tempo_tests" ] || { echo "error: no build in $build; run nvhpc_build.sh first" >&2; exit 1; }
+# a GPU build made by a compiler without OpenACC (e.g. FC=ifx from a module) runs on the CPU
+if ! grep -q '^compiler:.*nvfortran' "$build/INFO" && [ "${ALLOW_NON_NVHPC:-0}" != 1 ]; then
+  grep '^compiler:' "$build/INFO" >&2
+  echo "error: $build was not built with nvfortran, so its GPU variant runs on the CPU; rebuild" >&2
+  exit 1
+fi
 # tables directory: TEMPO_TABLES_DIR if set, else the one nvhpc_build.sh used
 if [ -n "${TEMPO_TABLES_DIR:-}" ]; then tables=$(realpath "$TEMPO_TABLES_DIR"); else tables=$(cat "$build/TABLES_DIR"); fi
 compare=$build/bfb_compare.py
