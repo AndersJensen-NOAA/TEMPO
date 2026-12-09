@@ -3065,7 +3065,7 @@ module module_mp_tempo_main
                 inv_tau = qifrac_*c_cube*t1_dep(k)*diffu(k)*oig1*cig(5)*ni(k)*real(ilami(k), kind=wp)
                 dep_old = dep_max*(1._wp - exp(-inv_tau*dt))
                 if (dep_rate > dep_old) then
-                  tend%pni_ias(k) = min(ascent_new_ice_frac*(dep_rate - dep_old)/xm0i, &
+                  tend%pni_ias(k) = min(ascent_new_ice_frac*(dep_rate - dep_old)/(2._wp*xm0i), &
                     max(0._wp, max_ni*qifrac_/rho(k) - ni1d(k))*odt)
                 endif
                 tend%pra_ini(k) = tend%pra_ini(k) + frac_rate

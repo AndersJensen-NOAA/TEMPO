@@ -129,13 +129,13 @@ module module_mp_tempo_params
   real(wp), parameter :: cloud_fraction_rhi = 0.87 !! critical relative humidity for ice cloud fraction
   real(wp), parameter :: cloud_fraction_rh_pbl_water = 0.99 !! critical relative humidity for cloud fraction in the pbl over oceans
   real(wp), parameter :: cf_low = 0.05 !! minimum cloud fraction (must be > 0)
-  real(wp), parameter :: cf_rhi_dz_slope = 1.e-4_wp !! reduction of the critical RHi for ice cloud fraction per meter of layer depth (layers deeper than 100 m, T > 205 K) \([m^{-1}]\)
-  real(wp), parameter :: cf_rhi_min = 0.7_wp !! lowest critical RHi for ice cloud fraction (the layer-depth reduction stops here)
+  real(wp), parameter :: cf_rhi_dz_slope = 5.e-5_wp !! reduction of the critical RHi for ice cloud fraction per meter of layer depth (layers deeper than 100 m, T > 205 K) \([m^{-1}]\)
+  real(wp), parameter :: cf_rhi_min = 0.75_wp !! lowest critical RHi for ice cloud fraction (the layer-depth reduction stops here)
   real(wp), parameter :: ascent_min_qfz = 1.e-7_wp !! minimum in-cloud ice + snow mixing ratio for the assumed ascent \([kg\, kg^{-1}]\)
   real(wp), parameter :: ascent_lapse_zero = 1.e-3_wp !! lapse rate at and below which there is no assumed ascent (stable layers, stratosphere) \([K\, m^{-1}]\)
   real(wp), parameter :: ascent_lapse_full = 4.e-3_wp !! lapse rate from which the assumed ascent has full strength \([K\, m^{-1}]\)
-  real(wp), parameter :: ascent_w_max = 0.2_wp !! speed of the assumed ascent for ice cloud fraction in layers deeper than 500 m (thinner layers get less) \([m\, s^{-1}]\)
-  real(wp), parameter :: ascent_new_ice_frac = 0.5_wp !! share of the assumed-ascent deposit beyond the diffusional uptake of the existing crystals that forms new crystals of mass xm0i; the rest grows the existing crystals (0: none, as before 4a6ad56)
+  real(wp), parameter :: ascent_w_max = 0.1_wp !! speed of the assumed ascent for ice cloud fraction in layers deeper than 500 m (thinner layers get less) \([m\, s^{-1}]\)
+  real(wp), parameter :: ascent_new_ice_frac = 0.01_wp !! share of the assumed-ascent deposit beyond the diffusional uptake of the existing crystals that forms new crystals of mass xm0i; the rest grows the existing crystals (0: none, as before 4a6ad56)
   real(wp), parameter :: iwc_min_cloud = 1.e-7_wp !! minimum in-cloud ice water content of an ice cloud; thinner ice covers less of the box \([kg\, m^{-3}]\)
   real(wp), parameter :: cf_ice_snow_start = 0.8_wp !! ice fraction where ice-to-snow conversion and deposition onto snow start; they ramp linearly to full strength at fraction 1
   real(wp), parameter :: rhi_subl_margin = 0.01_wp !! ice in cloud sublimates only below RHi = cloud_fraction_rhi + this margin
