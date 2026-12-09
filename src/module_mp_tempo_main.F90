@@ -171,7 +171,7 @@ module module_mp_tempo_main
     real(dp), target, dimension(kts:kte, 104) :: tend_work !! array to store tendencies
     
     ! local variables
-    real(wp) :: tempc, tc0, odt, hgt, hgt_cf, sgs_nc, uval, qc_tgt, qc_now
+    real(wp) :: tempc, tc0, odt, sgs_nc, qc_tgt, qc_now
     real(wp) :: cf_avail, cf_pos, cf_neg, cf_ratio !! limiter for the liquid cloud fraction sinks
     real(wp) :: subl_loss, qi_grid_after !! ice sublimation fraction update
     real(wp), dimension(kts:kte) :: cf_rh, cf_rhi
@@ -180,7 +180,7 @@ module module_mp_tempo_main
     real(wp), dimension(kts:kte) :: t1_dep, zero_ssati !! thermodynamic factor of ice deposition at ice saturation
     integer :: k_lo, k_hi
     real(wp), dimension(kts:kte) :: hail_fraction
-    logical :: do_micro, supersaturated, above_cloud_fraction_rh, local_first_step, is_ocean
+    logical :: do_micro, supersaturated, above_cloud_fraction_rh, local_first_step
     integer :: k, nz
 
     ! --------------------------------------------------------------------------------------------
@@ -392,39 +392,18 @@ module module_mp_tempo_main
     tempo_main_diags%frz_rain_precip = 0._wp
   
     ! initialization -----------------------------------------------------------------------------
-    ! without a boundary layer height, all levels use the above-pbl critical rh
-    hgt_cf = 0._wp
-    if (present(hpbl1d)) hgt_cf = hpbl1d(1)
-    ! land/ocean follows get_constant_cloud_number: land unless land1d is present and /= 1
-    is_ocean = .false.
-    if (present(land1d)) is_ocean = (land1d /= 1)
-    hgt = 0.
     do k = 1, nz
       temp(k) = t1d(k)
       qv(k) = max(min_qv, qv1d(k))
       pres(k) = p1d(k)
       rho(k) = roverrv*pres(k)/(rdry*temp(k)*(qv(k)+roverrv))
-      
-      cf_rh(k) = cloud_fraction_rh
-      cf_rhi(k) = cloud_fraction_rhi
-      hgt = hgt + dz1d(k)
-      
-      if (dz1d(k) > 100._wp .and. temp(k) > (t0 - 68._wp)) then
-         cf_rhi(k) = max(cloud_fraction_rhi - dz1d(k)*cf_rhi_dz_slope, cf_rhi_min)
-      endif
-
-      if (hgt < hgt_cf) then
-         cf_rh(k) = cloud_fraction_rh_pbl_water
-      else
-         uval = 1.5 - 0.0025*(pres(k)/100.)         
-         if (is_ocean) then
-            cf_rh(k) = cloud_fraction_rh_pbl_water
-         else ! land
-            cf_rh(k) = max(min(0.95 + ((0.078*uval) / (1.-uval*uval)), 0.99), 0.87)                  
-         endif
-      endif
-
     enddo
+
+    ! levels where the PBL scheme reports partial cloud (cloud fraction scheme only)
+    l_pbl_cld = .false.
+    if (cf_on .and. present(qcfrac_bl1d)) l_pbl_cld = (qcfrac_bl1d > 0.05_wp)
+
+    call set_critical_rh(dz1d, temp, pres, l_pbl_cld, cf_rh, cf_rhi, hpbl1d, land1d)
 
     if (present(nwfa1d)) then
       if (local_first_step) then
@@ -459,14 +438,8 @@ module module_mp_tempo_main
     xqcfrac = 1._wp
     frac_sedi_scratch = 0._wp
     nullify(qca_opt, qia_opt, one_opt)
-    l_pbl_cld = .false.
-    if (cf_on .and. present(qcfrac_bl1d)) l_pbl_cld = (qcfrac_bl1d > 0.05_wp)
     l_pbl_src = .false.
     qca_src = 0._wp
-    ! where the PBL scheme has cloud, use the base critical RH (cloud_fraction_rh) so that the
-    ! PBL cloud is inside the PC2 window (erosion is its sink) instead of being evaporated at
-    ! once below the PBL critical RH (cloud_fraction_rh_pbl_water)
-    where (l_pbl_cld) cf_rh = min(cf_rh, cloud_fraction_rh)
     if (cf_on) then
       if (present(qcfrac1d) .and. present(qifrac1d)) then
         ! cloud fraction (set it 1 everywhere and let cloud_fraction_check figure it out later),
@@ -3125,6 +3098,54 @@ module module_mp_tempo_main
     endif
     enddo 
   end subroutine ice_cloud_fraction
+
+
+  subroutine set_critical_rh(dz1d, temp, pres, l_pbl_cld, cf_rh, cf_rhi, hpbl1d, land1d)
+    !! critical relative humidities for the liquid (cf_rh) and ice (cf_rhi) cloud fractions
+    !!
+    !! liquid, by level (hgt is the height of the top of the level above the surface):
+    !!   inside the boundary layer (hgt < hpbl):  cloud_fraction_rh_pbl_water
+    !!   above it, over ocean:                    cloud_fraction_rh_pbl_water
+    !!   above it, over land:                     0.87 to 0.99, rising with height (pressure)
+    !!   where the PBL scheme has cloud:          at most cloud_fraction_rh, so that the PBL
+    !!     cloud sits inside the PC2 window (erosion is its sink) instead of evaporating at once
+    !! without hpbl1d, every level counts as above the boundary layer; without land1d, the
+    !! column is land (as in get_constant_cloud_number)
+    !!
+    !! ice: cloud_fraction_rhi, lowered for thick levels (dz > 100 m) warmer than -68 C
+    real(wp), dimension(:), intent(in) :: dz1d, temp, pres
+    logical, dimension(:), intent(in) :: l_pbl_cld
+    real(wp), dimension(:), intent(out) :: cf_rh, cf_rhi
+    real(wp), dimension(:), intent(in), optional :: hpbl1d
+    integer, intent(in), optional :: land1d
+    real(wp) :: hgt, hgt_pbl, uval
+    logical :: is_ocean
+    integer :: k
+
+    hgt_pbl = 0._wp
+    if (present(hpbl1d)) hgt_pbl = hpbl1d(1)
+    is_ocean = .false.
+    if (present(land1d)) is_ocean = (land1d /= 1)
+
+    hgt = 0.
+    do k = 1, size(dz1d)
+      hgt = hgt + dz1d(k)
+
+      cf_rhi(k) = cloud_fraction_rhi
+      if (dz1d(k) > 100._wp .and. temp(k) > (t0 - 68._wp)) then
+        cf_rhi(k) = max(cloud_fraction_rhi - dz1d(k)*cf_rhi_dz_slope, cf_rhi_min)
+      endif
+
+      if (hgt < hgt_pbl .or. is_ocean) then
+        cf_rh(k) = cloud_fraction_rh_pbl_water
+      else
+        uval = 1.5 - 0.0025*(pres(k)/100.)
+        cf_rh(k) = max(min(0.95 + ((0.078*uval) / (1.-uval*uval)), 0.99), 0.87)
+      endif
+    enddo
+
+    where (l_pbl_cld) cf_rh = min(cf_rh, cloud_fraction_rh)
+  end subroutine set_critical_rh
 
 
   subroutine liquid_cloud_fraction(cf_rh, temp, pres, dz1d, l_qc, l_qr, rho, qv, qvs, qc1d, nc1d, qcfrac1d, &
