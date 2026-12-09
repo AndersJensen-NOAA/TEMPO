@@ -833,25 +833,24 @@ module module_mp_tempo_main
       ! (no TEMPO cloud) and more cloudiness from the PBL scheme (e.g. its mass flux) where TEMPO
       ! already has cloud. These are sources only: evaporation and erosion are the sinks.
       if (l_pbl_cld(k) .and. temp(k) > 253.15_wp .and. satw(k) < 1._wp) then
-        qc_tgt = max(qc_bl1d(k), (min(qcfrac_bl1d(k), 1._wp)**(1./0.78))/5.57/1000.)
-        qc_now = max(0._wp, qc1d(k) + qcten(k)*dt)
-        if (qc_tgt > qc_now + r1) then
-          tend%prw_sbl(k) = min(qc_tgt - qc_now, 0.5_wp*max(0._wp, qv(k) + qvten(k)*dt))*odt ! kg/kg/s
+        ! new cloud area: the PBL scheme's fraction beyond TEMPO's (fraction so far plus this
+        ! step's tendencies)
+        tend%pra_sbl(k) = max(0._wp, min(qcfrac_bl1d(k), 1._wp) - (qca1d(k) + qcfracten(k)*dt))*odt
+        if (tend%pra_sbl(k) > 0._dp) then
+          ! the new area gets the PBL scheme's in-cloud water and activated droplets
+          ! (no more than the PBL scheme's grid-mean water and the activated number in all)
+          qc_tgt = max(qc_bl1d(k), (min(qcfrac_bl1d(k), 1._wp)**(1./0.78))/5.57/1000.)
+          qc_now = max(0._wp, qc1d(k) + qcten(k)*dt)
+          tend%prw_sbl(k) = min(qc_tgt/min(qcfrac_bl1d(k), 1._wp)*tend%pra_sbl(k), max(0._wp, qc_tgt - qc_now)*odt, &
+            0.5_wp*max(0._wp, qv(k) + qvten(k)*dt)*odt)
           sgs_nc = max(max(qcfrac_bl1d(k), 0.1)*nt_c_min, activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)))
-          ! top the droplet number up to sgs_nc, counting this step's other number tendencies
-          ! (erosion in liquid_cloud_fraction may already have removed the droplets)
-          if (present(nc1d)) then
-            tend%pnc_sbl(k) = max(0._wp, sgs_nc/rho(k) - (nc1d(k) + ncten(k)*dt))*odt
-          endif
+          if (present(nc1d)) tend%pnc_sbl(k) = min(sgs_nc/rho(k)*tend%pra_sbl(k)/min(qcfrac_bl1d(k), 1._wp), &
+            max(0._wp, sgs_nc/rho(k) - (nc1d(k) + ncten(k)*dt))*odt)
           qcten(k) = qcten(k) + tend%prw_sbl(k)
           qvten(k) = qvten(k) - tend%prw_sbl(k)
           ncten(k) = ncten(k) + tend%pnc_sbl(k)
           nwfaten(k) = nwfaten(k) - tend%pnc_sbl(k)
           tten(k) = tten(k) + lvap(k)*ocp(k) * tend%prw_sbl(k)
-        endif
-        ! fraction source, up to qcfrac_bl from the fraction so far plus this step's tendencies
-        tend%pra_sbl(k) = max(0._wp, min(qcfrac_bl1d(k), 1._wp) - (qca1d(k) + qcfracten(k)*dt))*odt
-        if (tend%pra_sbl(k) > 0._dp) then
           l_pbl_src(k) = .true.
           qca_src(k) = qca1d(k)
           qcfracten(k) = qcfracten(k) + tend%pra_sbl(k)
@@ -1099,9 +1098,10 @@ module module_mp_tempo_main
     substeps_sedi = 1
     if (any(l_qc)) then
       call cloud_fallspeed(rhof, w1d, l_qc, rc, nc, ilamc, dz1d, vtrc, vtnc, ktop_sedi)
-      call sedimentation(xr=rc, vt=vtrc, dz1d=dz1d, rho=rho, xten=qcten, limit=r1, &
+      ! rc and nc are in-cloud: the fraction makes the fluxes grid-mean (as for ice)
+      call sedimentation(xr=rc, vt=vtrc, dz1d=dz1d, rho=rho, qifrac1d=qca_opt, xten=qcten, limit=r1, &
         steps=substeps_sedi, ktop_sedi=ktop_sedi, precip=tempo_main_diags%cloud_precip, dt=dt)
-      call sedimentation(xr=nc, vt=vtnc, dz1d=dz1d, rho=rho, xten=ncten, limit=r2, &
+      call sedimentation(xr=nc, vt=vtnc, dz1d=dz1d, rho=rho, xten=ncten, qifrac1d=qca_opt, limit=r2, &
         steps=substeps_sedi, ktop_sedi=ktop_sedi, dt=dt)
       ! fraction updated in place only (see ice above)
       if (cf_on) then
