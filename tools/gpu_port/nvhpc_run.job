@@ -23,6 +23,13 @@
 #                 kept small because every column then pays the full kernel-launch cost
 #                 (about 4x the 1-column GPU time for the default 2x2) [2]
 #   NVHPC_MODULE  module to load in the job, e.g. nvhpc/24.5 [none]
+#   BENCH_SIZES   column counts for tile_bench, the varied-column timing (full physics on
+#                 N x 1 columns, as MPAS passes its cells); empty skips it [1600 10000 40000]
+#   BENCH_STEPS   tile_bench timesteps of 20 s; the first is reported separately [20]
+#   BENCH_THREADS OpenMP threads for the cpu_omp timing; ask for the cores with
+#                 sbatch --cpus-per-task=<n> [SLURM_CPUS_PER_TASK, else 1 = skipped]
+#   BENCH_VARIANTS which builds tile_bench runs on [cpu gpu cpu_omp]
+#   BENCH_ONLY    1 = run only tile_bench, not the CI tests or multicolumn_check [0]
 #   TEMPO_TABLES_DIR  directory holding the 4 lookup tables (qr_acr_qg_data_tempo_v3,
 #                 qr_acr_qs_data_tempo_v3, freeze_water_data_tempo_v3, ccn_activate.bin)
 #                 [the directory nvhpc_build.sh used, saved in <BUILD_DIR>/TABLES_DIR]
@@ -39,6 +46,11 @@ build=$(realpath "$BUILD_DIR")
 NCOLS=${NCOLS:-10}
 NCOLS_GPU_BIG=${NCOLS_GPU_BIG:-40}
 NCOLS_S1=${NCOLS_S1:-2}
+BENCH_SIZES=${BENCH_SIZES-1600 10000 40000}
+BENCH_STEPS=${BENCH_STEPS:-20}
+BENCH_THREADS=${BENCH_THREADS:-${SLURM_CPUS_PER_TASK:-1}}
+BENCH_VARIANTS=${BENCH_VARIANTS:-cpu gpu cpu_omp}
+BENCH_ONLY=${BENCH_ONLY:-0}
 [ -x "$build/gpu/rundir_tests/run_tempo_tests" ] || { echo "error: no build in $build; run nvhpc_build.sh first" >&2; exit 1; }
 # a GPU build made by a compiler without OpenACC (e.g. FC=ifx from a module) runs on the CPU
 if ! grep -q '^compiler:.*nvfortran' "$build/INFO" && [ "${ALLOW_NON_NVHPC:-0}" != 1 ]; then
@@ -119,6 +131,7 @@ echo "stack limit: $(ulimit -s)"
 # the GPU runs print a per-kernel time summary at exit (shows the kernels ran on the GPU)
 export NVCOMPILER_ACC_TIME=1
 
+if [ "$BENCH_ONLY" != 1 ]; then
 run cpu cpu_c1
 run gpu gpu_c1
 run cpu cpu_c$NCOLS -c "$NCOLS"
@@ -176,6 +189,78 @@ for d in "$results"/*/; do
 done
 echo "Per-test times: grep 'compute time' $results/<run>/run.log"
 echo "GPU kernel times: end of $results/gpu_c$NCOLS/run.log"
+fi  # BENCH_ONLY
+
+# tile_bench: full physics on varied columns, timing only the tempo_run calls
+# bench <variant> <label> <columns> <threads> [extra environment]
+declare -A us=()
+bench() {
+  local variant=$1 label=$2 ncol=$3 nthr=$4; shift 4
+  local rd=$build/$variant/run_bench_$label.$tag
+  if [ ! -x "$build/$variant/tile_bench" ]; then echo "--- $label: tile_bench not built"; return; fi
+  mkdir "$rd" || { echo "    error: cannot create $rd" >&2; failed=1; return; }
+  link_tables "$rd" || { echo "    skipped: tables not available in $rd"; failed=1; return; }
+  local t0=$SECONDS
+  if (cd "$rd" && env OMP_NUM_THREADS="$nthr" "$@" ../tile_bench "$ncol" 1 "$BENCH_STEPS" > run.log 2>&1); then
+    local line; line=$(grep '^tile_bench:' "$rd/run.log")
+    us[$label]=$(sed -n 's/.*us_per_column_step=\([0-9.]*\).*/\1/p' <<< "$line")
+    echo "--- $label: $(sed -n 's/.*first_step_s=\([0-9.]*\) mean_step_s=\([0-9.]*\).*/first step \1 s, then \2 s per step/p' <<< "$line"), ${us[$label]} us per column per step ($((SECONDS - t0)) s in all)"
+    ok[$label]=1
+  else
+    echo "--- $label: FAILED after $((SECONDS - t0)) s; from $rd/run.log:"; show_failure "$rd/run.log"
+    failed=1
+  fi
+  cp "$rd/run.log" "$results/$label.log"
+}
+has() { [[ " $BENCH_VARIANTS " == *" $1 "* ]]; }
+if [ -n "$BENCH_SIZES" ]; then
+  echo
+  echo "=== Varied-column timing: tile_bench, full physics, N x 1 columns, $BENCH_STEPS steps of 20 s"
+  for n in $BENCH_SIZES; do
+    # GPU without NVCOMPILER_ACC_TIME, whose per-kernel timing can add to each launch
+    if has gpu; then bench gpu bench_gpu_$n "$n" 1 NVCOMPILER_ACC_TIME=0; fi
+    if has cpu; then bench cpu bench_cpu_$n "$n" 1; fi
+    if has cpu_omp && [ "$BENCH_THREADS" -gt 1 ]; then
+      bench cpu_omp bench_omp_$n "$n" "$BENCH_THREADS" OMP_PROC_BIND=close OMP_PLACES=cores
+    fi
+  done
+  # one GPU run with the per-kernel time summary, for profiling
+  n1=${BENCH_SIZES%% *}
+  if has gpu; then bench gpu bench_gpu_${n1}_kernels "$n1" 1 NVCOMPILER_ACC_TIME=1; fi
+
+  echo
+  echo "Microseconds per column per step (after the first step); speedup = CPU time / GPU time"
+  printf '    %8s %12s %14s %10s %12s %14s\n' columns "cpu 1 core" "cpu $BENCH_THREADS threads" gpu "gpu vs 1" "gpu vs threads"
+  for n in $BENCH_SIZES; do
+    c=${us[bench_cpu_$n]:-} o=${us[bench_omp_$n]:-} g=${us[bench_gpu_$n]:-}
+    s1=-; s2=-
+    if [ -n "$c" ] && [ -n "$g" ]; then s1=$(awk -v a="$c" -v b="$g" 'BEGIN {printf "%.1fx", a/b}'); fi
+    if [ -n "$o" ] && [ -n "$g" ]; then s2=$(awk -v a="$o" -v b="$g" 'BEGIN {printf "%.1fx", a/b}'); fi
+    printf '    %8s %12s %14s %10s %12s %14s\n' "$n" "${c:--}" "${o:--}" "${g:--}" "$s1" "$s2"
+  done
+  echo "Run logs (with the column mix): $results/bench_*.log"
+  if has gpu; then echo "GPU kernel times: end of $results/bench_gpu_${n1}_kernels.log"; fi
+
+  echo
+  echo "Results (state after the last step):"
+  for n in $BENCH_SIZES; do
+    a=$build/cpu/run_bench_bench_cpu_$n.$tag/tile_bench_state.bin
+    b=$build/cpu_omp/run_bench_bench_omp_$n.$tag/tile_bench_state.bin
+    if [ -n "${ok[bench_cpu_$n]:-}" ] && [ -n "${ok[bench_omp_$n]:-}" ]; then
+      if cmp -s "$a" "$b"; then echo "--- $n columns, CPU 1 core vs threads: bit for bit (expected)"
+      else echo "--- $n columns, CPU 1 core vs threads: DIFFERENT (should be bit for bit)"; failed=1; fi
+    fi
+  done
+  for n in $BENCH_SIZES; do
+    a=$build/cpu/run_bench_bench_cpu_$n.$tag/tile_bench_state.bin
+    b=$build/gpu/run_bench_bench_gpu_$n.$tag/tile_bench_state.bin
+    if [ -n "${ok[bench_cpu_$n]:-}" ] && [ -n "${ok[bench_gpu_$n]:-}" ]; then
+      echo "--- $n columns, CPU vs GPU (rounding-level differences expected):"
+      python3 "$build/bench_compare.py" "$a" "$b" | sed 's/^/    /'
+      break
+    fi
+  done
+fi
 echo
 if [ $failed = 0 ]; then echo "=== all runs finished"; else echo "=== some runs FAILED"; fi
 echo "results in $results"

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Build TEMPO's test programs twice with the NVIDIA HPC SDK: once for the CPU
-# and once with OpenACC for the GPU. Run it on a login node, then submit
-# nvhpc_run.job to run the tests on a GPU node.
+# Build TEMPO's test programs with the NVIDIA HPC SDK, once for the CPU (cpu/)
+# and once with OpenACC for the GPU (gpu/), plus an OpenMP build of the library
+# and the tile_bench timing program (cpu_omp/). Run it on a login node, then
+# submit nvhpc_run.job to run the tests on a GPU node.
 #
 # Usage (from anywhere inside the TEMPO clone):
 #   module load nvhpc            # check the name with: module avail nvhpc
@@ -30,6 +31,7 @@
 #   OPT       optimization [-O2]
 #   NVTX      1 = add NVTX ranges for Nsight Systems (links -lnvhpcwrapnvtx) [0]
 #   ACC_FLAGS OpenACC flags for the GPU build [-acc=gpu -gpu=$GPU_ARCH -Minfo=accel]
+#   OMP_FLAGS OpenMP flags for the cpu_omp build (library and tile_bench only) [-mp]
 #   PROMOTE   flags making default REAL 8 bytes, as in all TEMPO builds [-r8]
 #   MODFLAG   flag naming the .mod output directory [-module]
 #   TEMPO_TABLES_DIR  directory holding the 4 runtime tables; if unset they are
@@ -51,6 +53,7 @@ GPU_ARCH=${GPU_ARCH:-cc90}
 OPT=${OPT:--O2}
 NVTX=${NVTX:-0}
 ACC_FLAGS=${ACC_FLAGS:--acc=gpu -gpu=$GPU_ARCH -Minfo=accel}
+OMP_FLAGS=${OMP_FLAGS:--mp}
 PROMOTE=${PROMOTE:--r8}
 MODFLAG=${MODFLAG:--module}
 
@@ -104,7 +107,7 @@ for f in "${!table_size[@]}"; do
 done
 echo "tables: $tables"
 echo "$tables" > "$build/TABLES_DIR"
-cp "$here/bfb_compare.py" "$build/"
+cp "$here/bfb_compare.py" "$here/bench_compare.py" "$build/"
 
 rev=; patch_file=
 case $SOURCE in
@@ -133,7 +136,10 @@ esac
 nvtx_def=; nvtx_lib=
 if [ "$NVTX" = 1 ]; then nvtx_def=-DTEMPO_NVTX_RANGES; nvtx_lib=-lnvhpcwrapnvtx; fi
 
-for variant in cpu gpu; do
+# cpu_omp: the library and tile_bench only, with OpenMP, to time a threaded CPU node
+variants="cpu gpu"
+if [ "$SOURCE" != pr40 ]; then variants="cpu gpu cpu_omp"; fi
+for variant in $variants; do
   dir=$build/$variant
   mkdir -p "$dir"
   if [ -z "$rev" ]; then
@@ -147,11 +153,20 @@ for variant in cpu gpu; do
   sed -E -i 's/([0-9]*)(ES|E)[0-9]+\.[0-9]+(E[0-9]+)?/\1ES26.17E3/g' "$dir/test/tests.F90"
 
   acc=; if [ "$variant" = gpu ]; then acc=$ACC_FLAGS; fi
+  if [ "$variant" = cpu_omp ]; then acc=$OMP_FLAGS; fi
   fflags="$OPT $PROMOTE $nvtx_def $acc"
 
   echo "building $variant: $FC $fflags"
   (
     cd "$dir"
+    if [ "$variant" = cpu_omp ]; then
+      make libtempo.a -f Makefile.gfortran fc="$FC" \
+        fcflags="-c $fflags $MODFLAG ./src" ld="$FC $fflags $nvtx_lib" > build.log 2>&1 \
+        || { tail -40 build.log; echo "error: $variant build failed, see $dir/build.log" >&2; exit 1; }
+      "$FC" $fflags -I src "$here/tile_bench.F90" libtempo.a $nvtx_lib -o tile_bench >> build.log 2>&1 \
+        || { tail -40 build.log; echo "error: $variant tile_bench build failed" >&2; exit 1; }
+      exit 0
+    fi
     make tempo_tests install -f Makefile.gfortran fc="$FC" \
       fcflags="-c $fflags $MODFLAG ./src" ld="$FC $fflags $nvtx_lib" > build.log 2>&1 \
       || { tail -40 build.log; echo "error: $variant build failed, see $dir/build.log" >&2; exit 1; }
@@ -162,6 +177,8 @@ for variant in cpu gpu; do
       "$FC" $fflags $mc_defs -I src "$here/multicolumn_check.F90" libtempo.a $nvtx_lib \
         -o multicolumn_check >> build.log 2>&1 \
         || { tail -40 build.log; echo "error: $variant multicolumn_check build failed" >&2; exit 1; }
+      "$FC" $fflags -I src "$here/tile_bench.F90" libtempo.a $nvtx_lib -o tile_bench >> build.log 2>&1 \
+        || { tail -40 build.log; echo "error: $variant tile_bench build failed" >&2; exit 1; }
     fi
   )
 done

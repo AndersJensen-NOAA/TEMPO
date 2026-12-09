@@ -99,8 +99,9 @@ gfortran -O0 -ffree-line-length-0 -fdefault-real-8 -fdefault-double-8 -I src too
 ## GPU test with the NVIDIA HPC SDK
 
 `nvhpc_build.sh` builds the tests twice with nvfortran, for the CPU and with
-OpenACC for the GPU (H100 by default, `GPU_ARCH=cc90`). Run it on a login
-node. `nvhpc_run.job` then runs both on one GPU node and compares them:
+OpenACC for the GPU (H100 by default, `GPU_ARCH=cc90`), plus an OpenMP build
+of the library for `tile_bench` (below). Run it on a login node.
+`nvhpc_run.job` then runs them on one GPU node and compares them:
 
 ```bash
 module load nvhpc            # name and version: module avail nvhpc
@@ -138,6 +139,43 @@ The job's output file (`tempo_gpu.<job id>.out`) has the summary:
 - total compute time of each run, including a larger GPU-only tile
   (`NCOLS_GPU_BIG`, default 40). `NVCOMPILER_ACC_TIME=1` adds a per-kernel
   GPU time summary at the end of each GPU run's log.
+
+### Varied-column timing (`tile_bench`)
+
+The CI tests time poorly as a model: every column in a tile is identical,
+39 of their 95 runs switch the microphysics processes off, and many short
+runs make fixed per-call costs dominate. `tile_bench.F90` times `tempo_run`
+alone, with full physics (aerosol-aware, hail-aware, default diagnostics),
+on `N` x 1 columns, the way MPAS passes its cells:
+
+- each column starts from the MPAS test profile, changed by a hash of its
+  position, so every build gets the same input: about 30% clear, 40%
+  stratiform and 30% convective columns (updrafts of 1-6 m/s), with
+  temperature offsets, scaled aerosols and a land/ocean mask;
+- water vapor is added where air rises before each step, so cloud keeps
+  forming;
+- 20 steps of 20 s by default; the first step (allocation, first copies) is
+  reported separately from the mean of the rest.
+
+The job runs it after the CI tests for `BENCH_SIZES` (default 1600, 10000
+and 40000 columns) on the GPU, on one CPU core, and on `cpu_omp` with OpenMP
+threads, each thread calling `tempo_run` on its own slice of the columns, as a
+threaded model would. Ask Slurm for the cores, for example `--cpus-per-task=96`,
+or set `BENCH_THREADS`. The summary gives microseconds per column per step and
+the GPU speedup over one core and over the threaded CPU. It also checks that
+the threaded run is bit for bit with one core, and lists the CPU vs GPU
+differences per field (`bench_compare.py`).
+
+To time only `tile_bench`, for example on a CPU node for a full-node figure:
+
+```bash
+sbatch -A <account> -p <cpu partition> --cpus-per-task=<cores> \
+  --export=ALL,BUILD_DIR=<build dir>,BENCH_ONLY=1,BENCH_VARIANTS="cpu cpu_omp" \
+  tools/gpu_port/nvhpc_run.job
+```
+
+Or run it by hand in a new directory one level below a build variant, with
+the 4 tables linked in: `../tile_bench NI NJ [NSTEPS] [NBLOCKS] [STRIDE] [DT]`.
 
 ### PR 40 as submitted, for comparison
 
