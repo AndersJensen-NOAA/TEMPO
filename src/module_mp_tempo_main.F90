@@ -847,9 +847,11 @@ module module_mp_tempo_main
       
       ! subgrid PBL cloud: where the PBL scheme has partial cloud (qcfrac_bl) and there is no
       ! resolved condensate, add cloud with that fraction and the water content from the
-      ! Gultepe and Isaac (2007) relation, with activated droplets
+      ! Gultepe and Isaac (2007) relation, with activated droplets. "No resolved condensate" is
+      ! tested on the mixing ratios: rc, ri and rr are floored at r1 when a category is empty,
+      ! so their sum is always above r1 and the old test never let the PBL cloud form
       if (qcfrac_bl1d(k) > 0.05 .and. qcfrac_bl1d(k) < 0.5 .and. temp(k) > 253.15 .and. &
-        qcten_bl1d(k) > r1 .and. (ri(k)/rho(k)+rc(k)/rho(k)+rr(k)/rho(k)+qcten(k)*dt+qiten(k)*dt+qrten(k)*dt) <= r1) then
+        qcten_bl1d(k) > r1 .and. (qc1d(k)+qi1d(k)+qr1d(k)+qcten(k)*dt+qiten(k)*dt+qrten(k)*dt) <= r1) then
          tend%pra_sbl(k) = max(qcfrac_bl1d(k) * odt, 0.075*odt)
          tend%prw_sbl(k) = (qcfrac_bl1d(k)**(1./0.78))/5.57/1000.*odt ! kg/kg/s
          sgs_nc = max(max(qcfrac_bl1d(k), 0.1)*nt_c_min, activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)))
