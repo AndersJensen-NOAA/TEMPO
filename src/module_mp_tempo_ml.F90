@@ -110,57 +110,60 @@ module module_mp_tempo_ml
     !! predicts number concentration
     !! Explicit-shape dummies avoid the per-call section-descriptor upload that NVHPC
     !! emits for assumed-shape (dimension(:)) args inside acc routine seq.
+    !!
+    !! The network is evaluated one level at a time with fixed-size local arrays. Work
+    !! arrays sized by nz would be automatic arrays, which a GPU thread takes from the
+    !! CUDA device heap (8 MB by default): one call per column runs out of it for large
+    !! tiles ("FORTRAN AUTO ALLOCATION FAILED"). Fixed-size locals need no heap. The sums
+    !! are taken in the same order as matmul(reshape(w, ...), x) + bias.
 
     integer, intent(in) :: nz
     real(wp), intent(in) :: qc(nz), qr(nz), qi(nz), qs(nz), pres(nz), temp(nz), w(nz)
     real(wp), intent(inout) :: predicted_number(nz)
 
-    real(wp) :: input(nc_ml_input, nz)
-    real(wp) :: input_transformed(nc_ml_input, nz)
-    real(wp) :: output00(nc_ml_nodes, nz)
-    real(wp) :: output00_activ(nc_ml_nodes, nz)
-    real(wp) :: reshaped_bias00(nc_ml_nodes, nz)
-    real(wp) :: output01(nc_ml_output, nz)
-    real(wp) :: output01_activ(nc_ml_output, nz)
-    real(wp) :: reshaped_bias01(nc_ml_output, nz)
+    real(wp) :: input(nc_ml_input)
+    real(wp) :: hidden(nc_ml_nodes)
 
     real(wp), parameter :: logMin = -6.0_wp       ! r2
     real(wp), parameter :: logMax = 9.3010299957_wp ! 2000 cm^-3
-    real(wp) :: predicted_exp, bias_corr
-    integer :: k
+    real(wp) :: predicted_exp, bias_corr, s
+    integer :: k, l, n
 
     !! Network weights match init_ml_data / save_or_read_ml_data; use module parameters for OpenACC device.
 
-    ! collect input data
-    input(1,:) = qc
-    input(2,:) = qr
-    input(3,:) = qi
-    input(4,:) = qs
-    input(5,:) = pres
-    input(6,:) = temp
-    input(7,:) = w
-
-    ! transform input data
-    call standard_scaler_transform(mean=nc_ml_trans_mean, var=nc_ml_trans_var, &
-         raw_data=input, transformed_data=input_transformed)
-
     do k = 1, nz
-      reshaped_bias00(:,k) = nc_ml_b00
-      reshaped_bias01(1,k) = nc_ml_b01(1)
-    enddo
+      ! collect input data
+      input(1) = qc(k)
+      input(2) = qr(k)
+      input(3) = qi(k)
+      input(4) = qs(k)
+      input(5) = pres(k)
+      input(6) = temp(k)
+      input(7) = w(k)
 
-    ! reconstruct neural network
-    ! first layer
-    output00 = matmul(reshape(nc_ml_w00, (/nc_ml_nodes, nc_ml_input/)), input_transformed) + reshaped_bias00
-    call relu_activation(input=output00, output=output00_activ)
+      ! transform input data (standard scaler)
+      do l = 1, nc_ml_input
+        input(l) = (input(l) - nc_ml_trans_mean(l)) / sqrt(nc_ml_trans_var(l))
+      enddo
 
-    ! second layer
-    output01 = matmul(reshape(nc_ml_w01, (/nc_ml_output, nc_ml_nodes/)), output00_activ) + reshaped_bias01
-    call relu_activation(input=output01, output=output01_activ)
+      ! first layer: weights00 is nc_ml_w00 reshaped to (nc_ml_nodes, nc_ml_input); relu
+      do n = 1, nc_ml_nodes
+        s = 0._wp
+        do l = 1, nc_ml_input
+          s = s + nc_ml_w00((l-1)*nc_ml_nodes + n) * input(l)
+        enddo
+        hidden(n) = max(s + nc_ml_b00(n), 0._wp)
+      enddo
 
-    ! prediction
-    do k = 1, nz
-      predicted_exp = min(logMax, max(logMin, output01_activ(1,k)))
+      ! second layer: weights01 is nc_ml_w01 reshaped to (nc_ml_output=1, nc_ml_nodes); relu
+      s = 0._wp
+      do n = 1, nc_ml_nodes
+        s = s + nc_ml_w01(n) * hidden(n)
+      enddo
+      s = max(s + nc_ml_b01(1), 0._wp)
+
+      ! prediction
+      predicted_exp = min(logMax, max(logMin, s))
 
       ! bias correction
       bias_corr = 1.0_wp
@@ -173,35 +176,4 @@ module module_mp_tempo_ml
     enddo
   end subroutine tempo_ml_predict_cloud_number
 
-
-  subroutine standard_scaler_transform(mean, var, raw_data, transformed_data)
-  !$acc routine seq
-    !! standard scaler transformer
-  
-    real(wp), dimension(:,:), intent(in) :: raw_data
-    real(wp), dimension(:), intent(in) :: mean, var
-    real(wp), dimension(:,:), intent(out) :: transformed_data
-    integer :: i
-    
-    do i = 1, size(raw_data, 1)
-      transformed_data(i,:) = (raw_data(i,:) - mean(i)) / sqrt(var(i))
-    end do
-  end subroutine standard_scaler_transform
-
-
-  subroutine relu_activation(input, output)
-  !$acc routine seq
-   !! relu activation function
-
-    real(wp), dimension(:,:), intent(in) :: input
-    real(wp), dimension(:,:), intent(out) :: output
-    integer :: i, j
-    
-    do i = 1, size(input, 1)
-      do j = 1, size(input, 2)
-        output(i, j) = max(input(i,j), 0._wp)
-      end do
-    end do
-  end subroutine relu_activation
-  
 end module module_mp_tempo_ml
