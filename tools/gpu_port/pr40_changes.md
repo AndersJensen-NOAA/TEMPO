@@ -21,10 +21,11 @@ directive statements), all 81 NVTX ranges in `src/`, the block driver with
 | A8 | `main.F90` 3135 (`snow_fallspeed`) | `vtrr` declared `kts:kte`, but the actual is `kts:kte+1`: in a multi-column tile every column after the first read shifted values | `kts:kte+1` |
 | A9 | `main.F90` 748, 800 | First-step graupel initialization only for column (`its`,`jts`) of the first call | Every column on the first step |
 | A10 | `Makefile.gfortran`, `Makefile.intel` (not changed in the PR) | `module_mp_nvtx.o` not a dependency; CI failed | Dependency rules added |
+| A11 | `ml.F90` 106-173 (`tempo_ml_predict_cloud_number`) | `!$acc routine seq` called once per column with work arrays sized by `nz`: each GPU thread took about 25 KB from the CUDA device heap (8 MB by default). A 40x40 tile on an H100 failed with `FORTRAN AUTO ALLOCATION FAILED`, then `CUDA_ERROR_ILLEGAL_ADDRESS` | One level at a time with fixed-size arrays, summed in `matmul`'s order: bit for bit on CPU at `-O2`; at `-O0` 4 ML outputs change in the last bits (3e-14 relative), likely from gfortran's library `matmul` using FMA |
 
 A1 and A3-A6 were found by building with gfortran `-fopenacc`; A2 by a scan
 for scalars assigned in vector loops without `private`. nvfortran probably
-tolerated A2-A6.
+tolerated A2-A6. A11 was found on the H100.
 
 ## B. Physics bugs in the restructured code (not GPU-specific)
 
