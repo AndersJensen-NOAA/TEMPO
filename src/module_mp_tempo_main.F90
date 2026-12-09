@@ -131,8 +131,8 @@ module module_mp_tempo_main
 
     logical, dimension(kts:kte) :: l_qc, l_qi, l_qr, l_qs, l_qg, l_qh !! hydrometeor existence logicals
     logical, dimension(kts:kte) :: l_pbl_cld !! the PBL scheme reports partial cloud (cloud fraction on)
-    logical, dimension(kts:kte) :: l_pbl_new !! ... and there is no cloud water at the start of the step
-    logical, dimension(kts:kte) :: l_pbl_src !! the subgrid PBL cloud source is active this step
+    logical, dimension(kts:kte) :: l_pbl_src !! the subgrid PBL cloud fraction source is active this step
+    real(wp), dimension(kts:kte) :: qca_src !! liquid cloud fraction when the subgrid PBL cloud fraction source acted
     integer, dimension(kts:kte) :: idx_bg !! graupel density index
 
     ! thermodynamic variables
@@ -461,8 +461,12 @@ module module_mp_tempo_main
     nullify(qca_opt, qia_opt, one_opt)
     l_pbl_cld = .false.
     if (cf_on .and. present(qcfrac_bl1d)) l_pbl_cld = (qcfrac_bl1d > 0.05_wp)
-    l_pbl_new = l_pbl_cld .and. (qc1d <= r1)
     l_pbl_src = .false.
+    qca_src = 0._wp
+    ! where the PBL scheme has cloud, use the base critical RH (cloud_fraction_rh) so that the
+    ! PBL cloud is inside the PC2 window (erosion is its sink) instead of being evaporated at
+    ! once below the PBL critical RH (cloud_fraction_rh_pbl_water)
+    where (l_pbl_cld) cf_rh = min(cf_rh, cloud_fraction_rh)
     if (cf_on) then
       if (present(qcfrac1d) .and. present(qifrac1d)) then
         ! cloud fraction (set it 1 everywhere and let cloud_fraction_check figure it out later),
@@ -723,10 +727,8 @@ module module_mp_tempo_main
 
       do k = 1, nz
          ! with cloud fraction on, condensation/evaporation acts on the grid mean only outside
-         ! cf_rh < RH < 1, and not below cf_rh where the PBL scheme reports partial cloud: the
-         ! subgrid PBL cloud source takes its water from vapor and can lower RH just below cf_rh,
-         ! and evaporating it there would undo the source every step
-         if (.not. cf_on .or. (satw(k) <= cf_rh(k) .and. .not. l_pbl_cld(k)) .or. satw(k) >= 1.) then
+         ! cf_rh < RH < 1
+         if (.not. cf_on .or. satw(k) <= cf_rh(k) .or. satw(k) >= 1.) then
 
           qvten(k) = qvten(k) - tend%prw_vcd(k)*qca1d(k)
           qcten(k) = qcten(k) + tend%prw_vcd(k)*qca1d(k)
@@ -736,7 +738,8 @@ module module_mp_tempo_main
 
           
           if (rc(k) > r1) then
-             tend%pra_wcd(k) = ((1.+tend%prw_vcd(k)*rho(k)*dt/rc(k))**0.5 - 1.) * odt * qca1d(k)
+             ! (floored at zero: evaporation can remove all the cloud water in one step)
+             tend%pra_wcd(k) = (max(0._wp, 1.+tend%prw_vcd(k)*rho(k)*dt/rc(k))**0.5 - 1.) * odt * qca1d(k)
              qcfracten(k) = qcfracten(k) + tend%pra_wcd(k)
           else
              ! new cloud from condensation starts at a fraction of 0.25 (rate, so 0.25*odt)
@@ -800,6 +803,13 @@ module module_mp_tempo_main
       qvten_bl1d=qvten_bl1d, qcten_bl1d=qcten_bl1d, thten_bl1d=thten_bl1d, nwfa=nwfa, qc_bl1d=qc_bl1d, qcfrac_bl1d=qcfrac_bl1d, tend=tend, dt=dt, odt=odt)
 
     do k = 1, nz
+      ! where the PBL scheme has cloud, its cloud is the initiation (subgrid PBL cloud source,
+      ! below): no PC2 initiation from clear air there
+      if (l_pbl_cld(k) .and. .not. l_qc(k)) then
+        tend%pra_sgi(k) = 0._dp
+        tend%prw_sgi(k) = 0._dp
+        tend%pnc_sgs(k) = 0._dp
+      endif
       if (satw(k) > cf_rh(k) .and. satw(k) < 1.) then
         ! the liquid cloud fraction sinks are limited inside liquid_cloud_fraction by the cloud
         ! water at the start of the step; earlier tendencies may already have removed some or
@@ -863,18 +873,16 @@ module module_mp_tempo_main
          endif
       endif
       
-      ! subgrid PBL cloud: where the PBL scheme has cloud (qcfrac_bl > 0.05), top the cloud
-      ! water up every step to the PBL scheme's grid-mean cloud water (qc_bl, with the Gultepe
-      ! and Isaac (2007) relation as a floor), from vapor, with activated droplets. The liquid
-      ! fraction is raised to qcfrac_bl at the end of the step. This does not require a PBL
-      ! cloud water tendency (qcten_bl): that is MYNN's tendency of the resolved cloud water and
-      ! is zero for its stratiform (PDF) cloud. Cloud with more water than qc_bl is left alone.
-      l_pbl_src(k) = .false.
-      if (l_pbl_cld(k) .and. temp(k) > 253.15_wp) then
+      ! subgrid PBL cloud: where the PBL scheme has cloud (qcfrac_bl > 0.05) and more of it than
+      ! TEMPO, the difference is a source: cloud water from vapor up to the PBL scheme's
+      ! grid-mean cloud water (qc_bl, with the Gultepe and Isaac (2007) relation as a floor),
+      ! with activated droplets, and cloud fraction up to qcfrac_bl. This covers new cloud
+      ! (no TEMPO cloud) and more cloudiness from the PBL scheme (e.g. its mass flux) where TEMPO
+      ! already has cloud. These are sources only: evaporation and erosion are the sinks.
+      if (l_pbl_cld(k) .and. temp(k) > 253.15_wp .and. satw(k) < 1._wp) then
         qc_tgt = max(qc_bl1d(k), (min(qcfrac_bl1d(k), 1._wp)**(1./0.78))/5.57/1000.)
         qc_now = max(0._wp, qc1d(k) + qcten(k)*dt)
         if (qc_tgt > qc_now + r1) then
-          l_pbl_src(k) = .true.
           tend%prw_sbl(k) = min(qc_tgt - qc_now, 0.5_wp*max(0._wp, qv(k) + qvten(k)*dt))*odt ! kg/kg/s
           sgs_nc = max(max(qcfrac_bl1d(k), 0.1)*nt_c_min, activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)))
           ! top the droplet number up to sgs_nc, counting this step's other number tendencies
@@ -887,6 +895,13 @@ module module_mp_tempo_main
           ncten(k) = ncten(k) + tend%pnc_sbl(k)
           nwfaten(k) = nwfaten(k) - tend%pnc_sbl(k)
           tten(k) = tten(k) + lvap(k)*ocp(k) * tend%prw_sbl(k)
+        endif
+        ! fraction source, up to qcfrac_bl from the fraction so far plus this step's tendencies
+        tend%pra_sbl(k) = max(0._wp, min(qcfrac_bl1d(k), 1._wp) - (qca1d(k) + qcfracten(k)*dt))*odt
+        if (tend%pra_sbl(k) > 0._dp) then
+          l_pbl_src(k) = .true.
+          qca_src(k) = qca1d(k)
+          qcfracten(k) = qcfracten(k) + tend%pra_sbl(k)
         endif
       endif
       
@@ -1197,18 +1212,13 @@ module module_mp_tempo_main
       endif
 
       if (cf_on) then
-        if (l_pbl_new(k) .and. l_pbl_src(k)) then
-          ! new subgrid PBL cloud: start from the other fraction tendencies, not from the
-          ! Gultepe and Isaac estimate that the mid-step cloud check gave the new cloud water
-          ! (as for new ice, pra_ini)
-          qca1d(k) = min(max(qcfracten(k)*dt, 0._wp), 1._wp)
+        if (l_pbl_src(k)) then
+          ! subgrid PBL cloud fraction source: the fraction when the source acted plus this
+          ! step's tendencies, not the Gultepe and Isaac estimate that the mid-step cloud check
+          ! gives new cloud water (as for new ice, pra_ini)
+          qca1d(k) = min(max(qca_src(k) + qcfracten(k)*dt, 0._wp), 1._wp)
         else
           qca1d(k) = qca1d(k) + qcfracten(k)*dt
-        endif
-        if (l_pbl_src(k)) then
-          ! subgrid PBL cloud: the liquid fraction is at least the PBL scheme's
-          tend%pra_sbl(k) = max(0._wp, min(qcfrac_bl1d(k), 1._wp) - qca1d(k))*odt
-          qca1d(k) = max(qca1d(k), min(qcfrac_bl1d(k), 1._wp))
         endif
         qia1d(k) = qia1d(k) + qifracten(k)*dt
 
