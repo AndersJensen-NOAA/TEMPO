@@ -73,6 +73,13 @@ link_tables() {
   done
 }
 
+# show_failure <log>: the end of a failed run's own output, before the per-kernel timing
+# summary NVCOMPILER_ACC_TIME prints at exit, plus any error lines
+show_failure() {
+  sed '/Accelerator Kernel Timing data/,$d' "$1" | tail -15 | sed 's/^/    /'
+  grep -inE 'error|fail|signal|segmentation|out of memory|illegal|abort|cuda' "$1" | head -10 | sed 's/^/    > /'
+}
+
 failed=0
 declare -A ok=()   # runs that finished
 # run <variant> <name> [run_tempo_tests options]: each run in a new directory
@@ -89,7 +96,7 @@ run() {
     echo "    finished in $((SECONDS - t0)) s"
     ok[$name]=1
   else
-    echo "    FAILED after $((SECONDS - t0)) s; last lines of $rd/run.log:"; tail -15 "$rd/run.log" | sed 's/^/    /'
+    echo "    FAILED after $((SECONDS - t0)) s; from $rd/run.log:"; show_failure "$rd/run.log"
     failed=1
   fi
   mkdir -p "$results/$name/output"
@@ -125,7 +132,7 @@ for variant in cpu gpu; do
     echo "    $(tail -1 "$rd/run.log")"
     ok[multicolumn_$variant]=1
   else
-    echo "    FAILED; last lines of $rd/run.log:"; tail -15 "$rd/run.log" | sed 's/^/    /'
+    echo "    FAILED; from $rd/run.log:"; show_failure "$rd/run.log"
     failed=1
   fi
   cp "$rd/run.log" "$results/multicolumn_$variant.log"
