@@ -678,6 +678,12 @@ module module_mp_tempo_main
       satw, sati, ssatw, ssati, diffu, visco, vsc2, ocp, lvap, tcond, lvt2, &
       supersaturated, cf_rh, above_cloud_fraction_rh)
 
+    ! where the PBL scheme reports cloud, the critical RH is also at most just below the current RH
+    ! (by 0.01, the offset of the erosion window in liquid_cloud_fraction): the cloud there stays
+    ! inside the PC2 window, so erosion thins it rather than grid-mean evaporation removing it at
+    ! once, and the PBL scheme's cloud is not evaporated and added again on alternate steps
+    if (cf_on) where (l_pbl_cld) cf_rh = min(cf_rh, satw - 0.01_wp)
+
     ! after update do cloud condensation / rain evaporation --------------------------------------
     ! cloud condensation
     if (.not. tempo_cfgs%turn_off_micro_flag .and. tempo_cfgs%cloud_condensation_flag) then
