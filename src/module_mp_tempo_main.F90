@@ -132,6 +132,7 @@ module module_mp_tempo_main
     logical, dimension(kts:kte) :: l_qc, l_qi, l_qr, l_qs, l_qg, l_qh !! hydrometeor existence logicals
     logical, dimension(kts:kte) :: l_pbl_cld !! the PBL scheme reports partial cloud (cloud fraction on)
     logical, dimension(kts:kte) :: l_pbl_new !! l_pbl_cld with no cloud water: the PBL cloud is added
+    logical, dimension(kts:kte) :: l_pbl_crh !! l_pbl_cld with no snow: the lower critical RH applies
     logical, dimension(kts:kte) :: l_pbl_src !! the subgrid PBL cloud fraction source is active this step
     real(wp), dimension(kts:kte) :: qca_src !! liquid cloud fraction when the subgrid PBL cloud fraction source acted
     integer, dimension(kts:kte) :: idx_bg !! graupel density index
@@ -399,15 +400,20 @@ module module_mp_tempo_main
       rho(k) = roverrv*pres(k)/(rdry*temp(k)*(qv(k)+roverrv))
     enddo
 
-    ! levels where the PBL scheme reports partial cloud (cloud fraction scheme only): these get
-    ! the lower critical RH, so that cloud added there stays in the PC2 window
+    ! levels where the PBL scheme reports partial cloud and there is no cloud ice (cloud fraction
+    ! scheme only): the PBL cloud is added and topped up there. Not where there is cloud ice:
+    ! liquid kept there would only feed the ice
     l_pbl_cld = .false.
-    if (cf_on .and. present(qcfrac_bl1d)) l_pbl_cld = (qcfrac_bl1d > 0.05_wp)
+    if (cf_on .and. present(qcfrac_bl1d)) l_pbl_cld = (qcfrac_bl1d > 0.05_wp) .and. (qi1d <= r1)
     ! of those, the levels where the PBL cloud is added: only where the grid box has no cloud
-    ! water (cloud ice and rain may be present). Where TEMPO already has cloud water, PC2 evolves it
+    ! water (rain may be present). Where TEMPO already has cloud water, PC2 evolves it
     l_pbl_new = l_pbl_cld .and. (qc1d <= r1)
+    ! of those, the levels that also get the lower critical RH (so that cloud added there stays in
+    ! the PC2 window): not where there is snow either. Otherwise any cloud water there, whatever
+    ! its source, is only eroded and never evaporated, and feeds the snow
+    l_pbl_crh = l_pbl_cld .and. (qs1d <= r1)
 
-    call set_critical_rh(dz1d, temp, pres, l_pbl_cld, cf_rh, cf_rhi, hpbl1d, land1d)
+    call set_critical_rh(dz1d, temp, pres, l_pbl_crh, cf_rh, cf_rhi, hpbl1d, land1d)
 
     if (present(nwfa1d)) then
       if (local_first_step) then
@@ -678,11 +684,11 @@ module module_mp_tempo_main
       satw, sati, ssatw, ssati, diffu, visco, vsc2, ocp, lvap, tcond, lvt2, &
       supersaturated, cf_rh, above_cloud_fraction_rh)
 
-    ! where the PBL scheme reports cloud, the critical RH is also at most just below the current RH
+    ! where the PBL scheme reports cloud (no cloud ice or snow), the critical RH is also at most just below the current RH
     ! (by 0.01, the offset of the erosion window in liquid_cloud_fraction): the cloud there stays
     ! inside the PC2 window, so erosion thins it rather than grid-mean evaporation removing it at
     ! once, and the PBL scheme's cloud is not evaporated and added again on alternate steps
-    if (cf_on) where (l_pbl_cld) cf_rh = min(cf_rh, satw - 0.01_wp)
+    if (cf_on) where (l_pbl_crh) cf_rh = min(cf_rh, satw - 0.01_wp)
 
     ! after update do cloud condensation / rain evaporation --------------------------------------
     ! cloud condensation
