@@ -64,6 +64,12 @@ def main():
     ref, new = (Path(p) / "output" for p in sys.argv[1:3])
     ref_files = {p.name for p in ref.glob("*.txt")}
     new_files = {p.name for p in new.glob("*.txt")}
+    if not ref_files or not new_files:
+        for d, files in ((ref, ref_files), (new, new_files)):
+            if not files:
+                print(f"no output files in {d} (give the run directories that hold output/)")
+        print("RESULT: NOT COMPARED")
+        return 2
     ok = True
     for name in sorted(ref_files - new_files):
         print(f"only in reference: {name}")

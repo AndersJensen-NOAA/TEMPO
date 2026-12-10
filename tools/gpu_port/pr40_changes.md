@@ -22,10 +22,11 @@ directive statements), all 81 NVTX ranges in `src/`, the block driver with
 | A9 | `main.F90` 748, 800 | First-step graupel initialization only for column (`its`,`jts`) of the first call | Every column on the first step |
 | A10 | `Makefile.gfortran`, `Makefile.intel` (not changed in the PR) | `module_mp_nvtx.o` not a dependency; CI failed | Dependency rules added |
 | A11 | `ml.F90` 106-173 (`tempo_ml_predict_cloud_number`) | `!$acc routine seq` called once per column with work arrays sized by `nz`: each GPU thread took about 25 KB from the CUDA device heap (8 MB by default). A 40x40 tile on an H100 failed with `FORTRAN AUTO ALLOCATION FAILED`, then `CUDA_ERROR_ILLEGAL_ADDRESS` | One level at a time with fixed-size arrays, summed in `matmul`'s order: bit for bit on CPU at `-O2`; at `-O0` 4 ML outputs change in the last bits (3e-14 relative), likely from gfortran's library `matmul` using FMA |
+| A12 | `driver.F90` 608-650, 825-831 (`tempo_run`) | Block workspace allocated `bs` x `bs` with `bs` = the stride, by default `max(ni, nj)` under OpenACC: an `N` x 1 tile (how MPAS passes its cells) packed `N` columns into an `N` x `N` workspace. On an H100, 1600 x 1 columns took 5.4 s per step, 10000 x 1 was killed for host memory, and 40000 x 1 asked for 755 GB | Extents `bsi`, `bsj`: the stride clipped to the tile in i and j. Same results (CI at `-s 2` on 3x3, multi-column check, `tile_bench`); OpenACC host build at 1600 x 1: 12.8 GB to 1.1 GB, 17x faster |
 
 A1 and A3-A6 were found by building with gfortran `-fopenacc`; A2 by a scan
 for scalars assigned in vector loops without `private`. nvfortran probably
-tolerated A2-A6. A11 was found on the H100.
+tolerated A2-A6. A11 was found on the H100, and A12 with `tile_bench`.
 
 ## B. Physics bugs in the restructured code (not GPU-specific)
 

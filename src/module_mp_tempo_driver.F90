@@ -593,7 +593,7 @@ module module_mp_tempo_driver
     real(wp), dimension(ims:ime, kms:kme, jms:jme), intent(in), optional :: thten_lwrad
     real(wp), dimension(ims:ime, kms:kme, jms:jme), intent(in), optional :: thten_swrad
 
-    !! 1-based block workspace, sized block_stride x block_stride. Host fields are packed
+    !! 1-based block workspace, sized bsi x bsj (the stride clipped to the tile in i and j). Host fields are packed
     !! directly into these per sub-tile (the pack plays the role of the gather), so no separate
     !! full-tile workspace is needed.
     real(wp), dimension(:,:,:), allocatable :: t3d  !! block workspace temperature \([K]\)
@@ -628,7 +628,7 @@ module module_mp_tempo_driver
     integer, dimension(:,:), allocatable :: land2d !! block workspace land type
 
     integer :: i, j, k, kk
-    integer :: i_out, j_out, i0, i1, j0, j1, ii, jj, bi, bj, bs !! hybrid stride-block bounds (packed bs x bs sub-tile)
+    integer :: i_out, j_out, i0, i1, j0, j1, ii, jj, bi, bj, bsi, bsj !! hybrid stride-block bounds (packed bsi x bsj sub-tile)
     real(wp) :: hail_col_max
     logical :: use_temperature, is_first_step, diagnostic_aerosols
 
@@ -666,36 +666,40 @@ module module_mp_tempo_driver
     ! regardless of the requested stride. Every invocation runs the per-column form.
     block_stride = 1
 #endif
-    bs = block_stride
+    ! Block extents in i and j: the stride, clipped to the tile in each direction. A square
+    ! block_stride x block_stride workspace would hold max(ni,nj)**2 columns, so an N x 1 tile
+    ! (how MPAS passes its cells) would pack N columns into an N x N workspace.
+    bsi = min(block_stride, ncols_i)
+    bsj = min(block_stride, ncols_j)
 
-    ! allocate the 1-based block workspace (block_stride x block_stride); optional model
+    ! allocate the 1-based block workspace (bsi x bsj); optional model
     ! fields only when present so an unallocated allocatable is cleanly "not present".
-    allocate(t3d(kts:kte,bs,bs), p3d(kts:kte,bs,bs), qv3d(kts:kte,bs,bs), qc3d(kts:kte,bs,bs), &
-      qr3d(kts:kte,bs,bs), qi3d(kts:kte,bs,bs), qs3d(kts:kte,bs,bs), qg3d(kts:kte,bs,bs), &
-      ni3d(kts:kte,bs,bs), nr3d(kts:kte,bs,bs), w3d(kts:kte,bs,bs), dz3d(kts:kte,bs,bs))
-    if (present(nwfa)) allocate(nwfa3d(kts:kte,bs,bs), source=0._wp)
-    if (present(nifa)) allocate(nifa3d(kts:kte,bs,bs), source=0._wp)
-    if (present(nc)) allocate(nc3d(kts:kte,bs,bs), source=0._wp)
-    if (present(ng)) allocate(ng3d(kts:kte,bs,bs), source=0._wp)
-    if (present(qb)) allocate(qb3d(kts:kte,bs,bs), source=0._wp)
+    allocate(t3d(kts:kte,bsi,bsj), p3d(kts:kte,bsi,bsj), qv3d(kts:kte,bsi,bsj), qc3d(kts:kte,bsi,bsj), &
+      qr3d(kts:kte,bsi,bsj), qi3d(kts:kte,bsi,bsj), qs3d(kts:kte,bsi,bsj), qg3d(kts:kte,bsi,bsj), &
+      ni3d(kts:kte,bsi,bsj), nr3d(kts:kte,bsi,bsj), w3d(kts:kte,bsi,bsj), dz3d(kts:kte,bsi,bsj))
+    if (present(nwfa)) allocate(nwfa3d(kts:kte,bsi,bsj), source=0._wp)
+    if (present(nifa)) allocate(nifa3d(kts:kte,bsi,bsj), source=0._wp)
+    if (present(nc)) allocate(nc3d(kts:kte,bsi,bsj), source=0._wp)
+    if (present(ng)) allocate(ng3d(kts:kte,bsi,bsj), source=0._wp)
+    if (present(qb)) allocate(qb3d(kts:kte,bsi,bsj), source=0._wp)
 
-    if (present(qcfrac)) allocate(qcfrac3d(kts:kte,bs,bs), source=0._wp)
-    if (present(qifrac)) allocate(qifrac3d(kts:kte,bs,bs), source=0._wp)
-    if (present(qc_bl)) allocate(qc_bl3d(kts:kte,bs,bs), source=0._wp)
-    if (present(qcfrac_bl)) allocate(qcfrac_bl3d(kts:kte,bs,bs), source=0._wp)
-    if (present(thten_bl)) allocate(thten_bl3d(kts:kte,bs,bs), source=0._wp)
-    if (present(qvten_bl)) allocate(qvten_bl3d(kts:kte,bs,bs), source=0._wp)
-    if (present(qcten_bl)) allocate(qcten_bl3d(kts:kte,bs,bs), source=0._wp)
-    if (present(qiten_bl)) allocate(qiten_bl3d(kts:kte,bs,bs), source=0._wp)
-    if (present(thten_lwrad)) allocate(thten_lwrad3d(kts:kte,bs,bs), source=0._wp)
-    if (present(thten_swrad)) allocate(thten_swrad3d(kts:kte,bs,bs), source=0._wp)
-    if (present(land_input)) allocate(land2d(bs,bs), source=0)
+    if (present(qcfrac)) allocate(qcfrac3d(kts:kte,bsi,bsj), source=0._wp)
+    if (present(qifrac)) allocate(qifrac3d(kts:kte,bsi,bsj), source=0._wp)
+    if (present(qc_bl)) allocate(qc_bl3d(kts:kte,bsi,bsj), source=0._wp)
+    if (present(qcfrac_bl)) allocate(qcfrac_bl3d(kts:kte,bsi,bsj), source=0._wp)
+    if (present(thten_bl)) allocate(thten_bl3d(kts:kte,bsi,bsj), source=0._wp)
+    if (present(qvten_bl)) allocate(qvten_bl3d(kts:kte,bsi,bsj), source=0._wp)
+    if (present(qcten_bl)) allocate(qcten_bl3d(kts:kte,bsi,bsj), source=0._wp)
+    if (present(qiten_bl)) allocate(qiten_bl3d(kts:kte,bsi,bsj), source=0._wp)
+    if (present(thten_lwrad)) allocate(thten_lwrad3d(kts:kte,bsi,bsj), source=0._wp)
+    if (present(thten_swrad)) allocate(thten_swrad3d(kts:kte,bsi,bsj), source=0._wp)
+    if (present(land_input)) allocate(land2d(bsi,bsj), source=0)
 
     is_first_step = (itimestep == 1)
     diagnostic_aerosols = tempo_cfgs%diagnostic_aerosols_flag
 
     ! per-block diagnostics (block-sized; scattered straight into tempo_diags below)
-    call tempo_run_setup_main_diags(tempo_cfgs, tempo_main_diags, kts, kte, 1, bs, 1, bs)
+    call tempo_run_setup_main_diags(tempo_cfgs, tempo_main_diags, kts, kte, 1, bsi, 1, bsj)
 
     ! temperature or theta and exner
     if (present(t)) then
@@ -875,7 +879,7 @@ module module_mp_tempo_driver
       endif
     endif
 
-    ! (2) Microphysics over the tile, processed in block_stride x block_stride sub-tiles.
+    ! (2) Microphysics over the tile, processed in bsi x bsj sub-tiles.
     !! For each sub-tile: pack the host fields straight into the 1-based block workspace (the pack
     !! plays the role of the gather), run tempo_main on the dense block (its=1..bi, jts=1..bj), then
     !! unpack the updated fields back to the host model arrays and scatter the per-block diagnostics
@@ -885,13 +889,13 @@ module module_mp_tempo_driver
     !!   block_stride == 1          -> one tempo_main call per column (column/CPU form).
     !!   block_stride >= tile extent -> a single block spanning the whole tile (plane/GPU form).
     call nvtx_range_push('tempo_main')
-      do j_out = jts, jte, bs
+      do j_out = jts, jte, bsj
         j0 = j_out
-        j1 = min(j_out + bs - 1, jte)
+        j1 = min(j_out + bsj - 1, jte)
         bj = j1 - j0 + 1
-        do i_out = its, ite, bs
+        do i_out = its, ite, bsi
           i0 = i_out
-          i1 = min(i_out + bs - 1, ite)
+          i1 = min(i_out + bsi - 1, ite)
           bi = i1 - i0 + 1
 
           ! pack host sub-tile -> 1-based block workspace (the pack is the gather; optionals guarded)
