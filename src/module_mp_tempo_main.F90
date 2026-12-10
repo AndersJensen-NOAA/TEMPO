@@ -840,8 +840,8 @@ module module_mp_tempo_main
       ! no cloud water (l_pbl_new; cloud ice and rain may be present), the PBL cloud is a source:
       ! cloud water from vapor up to the PBL scheme's grid-mean cloud water (qc_bl, with the
       ! Gultepe and Isaac (2007) relation as a floor), with activated droplets, and cloud fraction
-      ! up to qcfrac_bl. Once TEMPO has the cloud, PC2 evolves it: this is a source only, and
-      ! evaporation and erosion are the sinks.
+      ! up to qcfrac_bl. Once TEMPO has the cloud, PC2 evolves it, and evaporation and erosion
+      ! are the sinks; without rain, the PBL scheme also tops it up (below).
       if (l_pbl_new(k) .and. .not. l_qc(k) .and. temp(k) > 253.15_wp .and. satw(k) < 1._wp) then
         ! new cloud area: the PBL scheme's fraction beyond TEMPO's (fraction so far plus this
         ! step's tendencies)
@@ -865,6 +865,28 @@ module module_mp_tempo_main
           qca_src(k) = qca1d(k)
           qcfracten(k) = qcfracten(k) + tend%pra_sbl(k)
         endif
+      elseif (l_pbl_cld(k) .and. l_qc(k) .and. qr1d(k) <= r1 .and. temp(k) > 253.15_wp .and. &
+        satw(k) < 1._wp) then
+        ! top-up: where TEMPO already has cloud water, there is no rain and the air is
+        ! subsaturated, the cloud water is topped up toward the PBL scheme's grid-mean cloud water
+        ! (from vapor, with activated droplets) and the fraction toward the PBL scheme's. Not under
+        ! rain: rain collecting the cloud would turn vapor into rain through it (heating the PBL)
+        qc_tgt = max(qc_bl1d(k), (min(qcfrac_bl1d(k), 1._wp)**(1./0.78))/5.57/1000.)
+        qc_now = max(0._wp, qc1d(k) + qcten(k)*dt)
+        tend%prw_sbl(k) = min(max(0._wp, qc_tgt - qc_now)*odt, 0.5_wp*max(0._wp, qv(k) + qvten(k)*dt)*odt)
+        tend%pra_sbl(k) = max(0._wp, min(qcfrac_bl1d(k), 1._wp) - (qca1d(k) + qcfracten(k)*dt))*odt
+        if (tend%prw_sbl(k) > 0._dp) then
+          ! droplets up to the activated number over the PBL scheme's fraction (grid mean)
+          sgs_nc = max(max(qcfrac_bl1d(k), 0.1)*nt_c_min, activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)))
+          if (present(nc1d)) tend%pnc_sbl(k) = max(0._wp, sgs_nc/rho(k)*min(qcfrac_bl1d(k), 1._wp) - &
+            (nc1d(k) + ncten(k)*dt))*odt
+        endif
+        qcten(k) = qcten(k) + tend%prw_sbl(k)
+        qvten(k) = qvten(k) - tend%prw_sbl(k)
+        ncten(k) = ncten(k) + tend%pnc_sbl(k)
+        nwfaten(k) = nwfaten(k) - tend%pnc_sbl(k)
+        tten(k) = tten(k) + lvap(k)*ocp(k) * tend%prw_sbl(k)
+        qcfracten(k) = qcfracten(k) + tend%pra_sbl(k)
       endif
       
     enddo 
