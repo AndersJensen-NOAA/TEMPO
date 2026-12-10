@@ -131,7 +131,7 @@ module module_mp_tempo_main
 
     logical, dimension(kts:kte) :: l_qc, l_qi, l_qr, l_qs, l_qg, l_qh !! hydrometeor existence logicals
     logical, dimension(kts:kte) :: l_pbl_cld !! the PBL scheme reports partial cloud (cloud fraction on)
-    logical, dimension(kts:kte) :: l_pbl_new !! l_pbl_cld with no cloud water, cloud ice or rain: the PBL cloud is added
+    logical, dimension(kts:kte) :: l_pbl_new !! l_pbl_cld with no cloud water: the PBL cloud is added
     logical, dimension(kts:kte) :: l_pbl_src !! the subgrid PBL cloud fraction source is active this step
     real(wp), dimension(kts:kte) :: qca_src !! liquid cloud fraction when the subgrid PBL cloud fraction source acted
     integer, dimension(kts:kte) :: idx_bg !! graupel density index
@@ -399,14 +399,13 @@ module module_mp_tempo_main
       rho(k) = roverrv*pres(k)/(rdry*temp(k)*(qv(k)+roverrv))
     enddo
 
-    ! levels where the PBL scheme reports partial cloud (cloud fraction scheme only) and there is
-    ! no rain: these get the lower critical RH. Under rain they use PC2 alone, since rain
-    ! collecting PBL cloud would turn vapor into rain through it (heating the PBL)
+    ! levels where the PBL scheme reports partial cloud (cloud fraction scheme only): these get
+    ! the lower critical RH, so that cloud added there stays in the PC2 window
     l_pbl_cld = .false.
-    if (cf_on .and. present(qcfrac_bl1d)) l_pbl_cld = (qcfrac_bl1d > 0.05_wp) .and. (qr1d <= r1)
-    ! of those, the levels where the PBL cloud is added: only where the grid box has nothing in it
-    ! (no cloud water, cloud ice or rain). Where TEMPO already has cloud, PC2 evolves it
-    l_pbl_new = l_pbl_cld .and. (qc1d <= r1) .and. (qi1d <= r1)
+    if (cf_on .and. present(qcfrac_bl1d)) l_pbl_cld = (qcfrac_bl1d > 0.05_wp)
+    ! of those, the levels where the PBL cloud is added: only where the grid box has no cloud
+    ! water (cloud ice and rain may be present). Where TEMPO already has cloud water, PC2 evolves it
+    l_pbl_new = l_pbl_cld .and. (qc1d <= r1)
 
     call set_critical_rh(dz1d, temp, pres, l_pbl_cld, cf_rh, cf_rhi, hpbl1d, land1d)
 
@@ -838,7 +837,7 @@ module module_mp_tempo_main
       endif
       
       ! subgrid PBL cloud: where the PBL scheme has cloud (qcfrac_bl > 0.05) and the grid box has
-      ! nothing in it (no cloud water, cloud ice or rain: l_pbl_new), the PBL cloud is a source:
+      ! no cloud water (l_pbl_new; cloud ice and rain may be present), the PBL cloud is a source:
       ! cloud water from vapor up to the PBL scheme's grid-mean cloud water (qc_bl, with the
       ! Gultepe and Isaac (2007) relation as a floor), with activated droplets, and cloud fraction
       ! up to qcfrac_bl. Once TEMPO has the cloud, PC2 evolves it: this is a source only, and
@@ -3100,7 +3099,7 @@ module module_mp_tempo_main
     !! those are all zero (first step, or a restart without them), they are set to 1 and
     !! cloud_fraction_check works out the fraction from the cloud water or ice later, except
     !! where the PBL cloud is added (l_pbl_new: the PBL scheme reports partial cloud and the grid
-    !! box has no cloud water, cloud ice or rain): the subgrid PBL cloud source sets the fraction
+    !! box has no cloud water): the subgrid PBL cloud source sets the fraction
     !! there, starting from clear
     logical, intent(in) :: cf_on
     real(wp), dimension(:), intent(in) :: qc1d
