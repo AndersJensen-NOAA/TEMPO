@@ -697,9 +697,11 @@ module module_mp_tempo_main
           ! rc and nc are in-cloud, so the rates are scaled by the liquid fraction
           frac_cd = qca1d(k)
           frac_nc = qca1d(k)
-          if (cf_on .and. rc(k) <= r1 .and. tend%prw_vcd(k) > 0._dp) then
+          if (cf_on .and. rc(k) <= r1 .and. tend%prw_vcd(k) > 0._dp .and. temp(k) > 253.15_wp) then
             ! new cloud: a clear level that is supersaturated condenses its whole excess (as with
-            ! the cloud fraction off). Its fraction comes from the new cloud water: the cloud
+            ! the cloud fraction off), warmer than 253.15 K as for the other new liquid cloud (PC2
+            ! initiation, subgrid PBL cloud); colder, the ice processes take the excess vapor
+            ! (condensing it as liquid there made too much cloud ice). Its fraction comes from the new cloud water: the cloud
             ! check below sets it (Gultepe and Isaac 2007, as for any new cloud water). The
             ! activated droplets fill that fraction only
             frac_cd = 1._wp
