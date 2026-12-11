@@ -3217,7 +3217,15 @@ module module_mp_tempo_main
     !! liquid, by level (hgt is the height of the top of the level above the surface):
     !!   inside the boundary layer (hgt < hpbl):  cloud_fraction_rh_pbl_water
     !!   above it, over ocean:                    cloud_fraction_rh_pbl_water
-    !!   above it, over land:                     0.87 to 0.99, rising with height (pressure)
+    !!   above it, over land:                     cloud_fraction_rh, raised toward
+    !!     cloud_fraction_rh_pbl_water where liquid cloud is hard to make, by the larger of
+    !!     - stability: the layer is stably stratified (little subgrid variability), by the same
+    !!       lapse-rate ramp as the assumed ascent (none at lapse rates of ascent_lapse_full and
+    !!       more, full at ascent_lapse_zero and less). The lapse rate is the larger of those to
+    !!       the level below and to the level above, so a level counts as stable only if it is
+    !!       stable on both sides (the top of a mixed layer under an inversion is not)
+    !!     - cold: below freezing, ice takes the vapor that liquid would need (none at 0 C, full
+    !!       at 253.15 K, where new liquid cloud stops)
     !!   where the PBL scheme has cloud:          at most cloud_fraction_rh, so that the PBL
     !!     cloud sits inside the PC2 window (erosion is its sink) instead of evaporating at once
     !! without hpbl1d, every level counts as above the boundary layer; without land1d, the
@@ -3229,17 +3237,18 @@ module module_mp_tempo_main
     real(wp), dimension(:), intent(out) :: cf_rh, cf_rhi
     real(wp), dimension(:), intent(in), optional :: hpbl1d
     integer, intent(in), optional :: land1d
-    real(wp) :: hgt, hgt_pbl, uval
+    real(wp) :: hgt, hgt_pbl, lapse, stable, cold
     logical :: is_ocean
-    integer :: k
+    integer :: k, nz
 
     hgt_pbl = 0._wp
     if (present(hpbl1d)) hgt_pbl = hpbl1d(1)
     is_ocean = .false.
     if (present(land1d)) is_ocean = (land1d /= 1)
 
+    nz = size(dz1d)
     hgt = 0.
-    do k = 1, size(dz1d)
+    do k = 1, nz
       hgt = hgt + dz1d(k)
 
       cf_rhi(k) = cloud_fraction_rhi
@@ -3250,8 +3259,19 @@ module module_mp_tempo_main
       if (hgt < hgt_pbl .or. is_ocean) then
         cf_rh(k) = cloud_fraction_rh_pbl_water
       else
-        uval = 1.5 - 0.0025*(pres(k)/100.)
-        cf_rh(k) = max(min(0.95 + ((0.078*uval) / (1.-uval*uval)), 0.99), 0.87)
+        ! stability: 0 at lapse rates of ascent_lapse_full and more, 1 at ascent_lapse_zero and less
+        ! lapse rate: the larger of those to the level below and to the level above
+        stable = 0._wp
+        if (nz > 1) then
+          lapse = -huge(1._wp)
+          if (k > 1) lapse = max(lapse, (temp(k-1) - temp(k)) / (0.5_wp*(dz1d(k-1) + dz1d(k))))
+          if (k < nz) lapse = max(lapse, (temp(k) - temp(k+1)) / (0.5_wp*(dz1d(k) + dz1d(k+1))))
+          stable = 1._wp - max(0._wp, min(1._wp, &
+            (lapse - ascent_lapse_zero) / (ascent_lapse_full - ascent_lapse_zero)))
+        endif
+        ! cold: 0 at 0 C and warmer, 1 at 253.15 K and colder
+        cold = max(0._wp, min(1._wp, (t0 - temp(k)) / (t0 - 253.15_wp)))
+        cf_rh(k) = cloud_fraction_rh + max(stable, cold)*(cloud_fraction_rh_pbl_water - cloud_fraction_rh)
       endif
     enddo
 
