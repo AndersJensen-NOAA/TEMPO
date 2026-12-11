@@ -705,20 +705,17 @@ module module_mp_tempo_main
          ! with cloud fraction on, condensation/evaporation acts on the grid mean only outside
          ! cf_rh < RH < 1
          if (.not. cf_on .or. satw(k) <= cf_rh(k) .or. satw(k) >= 1.) then
-          ! rc and nc are in-cloud, so the rates are scaled by the liquid fraction
+          ! rc and nc are in-cloud, so the evaporation rates are scaled by the liquid fraction
           frac_cd = qca1d(k)
           frac_nc = qca1d(k)
-          if (cf_on .and. rc(k) <= r1 .and. tend%prw_vcd(k) > 0._dp .and. temp(k) > 253.15_wp .and. &
-            ri(k) <= r1) then
-            ! new cloud: a clear level that is supersaturated condenses its whole excess (as with
-            ! the cloud fraction off), warmer than 253.15 K as for the other new liquid cloud (PC2
-            ! initiation, subgrid PBL cloud) and only where there is no cloud ice; colder, or with
-            ! cloud ice, the ice processes take the excess vapor (condensing it as liquid there made
-            ! too much cloud ice). Its fraction comes from the new cloud water: the cloud
-            ! check below sets it (Gultepe and Isaac 2007, as for any new cloud water). The
-            ! activated droplets fill that fraction only
+          if (cf_on .and. tend%prw_vcd(k) > 0._dp) then
+            ! condensation: a level supersaturated with respect to water condenses its whole
+            ! excess as liquid, as with the cloud fraction off (at any temperature, with or
+            ! without cloud ice; homogeneous freezing removes it below about 235 K). The level
+            ! is then saturated throughout, so its liquid fraction becomes 1 and the activated
+            ! droplets fill the whole level
             frac_cd = 1._wp
-            frac_nc = max(min(5.57_wp*(1000._wp*real(tend%prw_vcd(k)*dt, kind=wp))**(0.78_wp), 1._wp), cf_low)
+            frac_nc = 1._wp
           endif
 
           qvten(k) = qvten(k) - tend%prw_vcd(k)*frac_cd
@@ -727,8 +724,11 @@ module module_mp_tempo_main
           nwfaten(k) = nwfaten(k) - tend%pnc_wcd(k)*frac_nc
           tten(k) = tten(k) + lvap(k)*ocp(k)*tend%prw_vcd(k)*frac_cd
 
-          if (rc(k) > r1) then
-             ! (floored at zero: evaporation can remove all the cloud water in one step)
+          if (cf_on .and. tend%prw_vcd(k) > 0._dp) then
+             tend%pra_wcd(k) = max(0._wp, 1._wp - (qca1d(k) + qcfracten(k)*dt))*odt
+             qcfracten(k) = qcfracten(k) + tend%pra_wcd(k)
+          elseif (rc(k) > r1) then
+             ! evaporation (floored at zero: it can remove all the cloud water in one step)
              tend%pra_wcd(k) = (max(0._wp, 1.+tend%prw_vcd(k)*rho(k)*dt/rc(k))**0.5 - 1.) * odt * qca1d(k)
              qcfracten(k) = qcfracten(k) + tend%pra_wcd(k)
           endif
