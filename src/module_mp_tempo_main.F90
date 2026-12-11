@@ -689,10 +689,11 @@ module module_mp_tempo_main
       supersaturated, cf_rh, above_cloud_fraction_rh)
 
     ! where the PBL scheme reports cloud (no cloud ice or snow), the critical RH is also at most just below the current RH
-    ! (by 0.01, the offset of the erosion window in liquid_cloud_fraction): the cloud there stays
-    ! inside the PC2 window, so erosion thins it rather than grid-mean evaporation removing it at
-    ! once, and the PBL scheme's cloud is not evaporated and added again on alternate steps
-    if (cf_on) where (l_pbl_crh) cf_rh = min(cf_rh, satw - 0.01_wp)
+    ! (by 0.02: the erosion and longwave terms in liquid_cloud_fraction need RH above cf_rh + 0.01):
+    ! the cloud there stays inside the PC2 window, so erosion thins it and longwave cooling grows it
+    ! rather than grid-mean evaporation removing it at once, and the PBL scheme's cloud is not
+    ! evaporated and added again on alternate steps
+    if (cf_on) where (l_pbl_crh) cf_rh = min(cf_rh, satw - 0.02_wp)
 
     ! after update do cloud condensation / rain evaporation --------------------------------------
     ! cloud condensation
