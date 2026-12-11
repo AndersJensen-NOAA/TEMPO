@@ -415,7 +415,8 @@ module module_mp_tempo_main
     ! all of them get the lower critical RH, so that cloud added there stays in the PC2 window
     l_pbl_crh = l_pbl_liq
 
-    call set_critical_rh(dz1d, temp, pres, w1d, l_pbl_crh, cf_rh, cf_rhi, hpbl1d, land1d)
+    ! critical RHs, set once for the time step from the state at its start
+    call set_critical_rh(dz1d, temp, pres, qv, w1d, l_pbl_crh, cf_rh, cf_rhi, hpbl1d, land1d)
 
     if (present(nwfa1d)) then
       if (local_first_step) then
@@ -685,12 +686,6 @@ module module_mp_tempo_main
     call thermo_vars(qv, temp, pres, rhon, rhof, rhof2, qvs, delqvs, qvsi, &
       satw, sati, ssatw, ssati, diffu, visco, vsc2, ocp, lvap, tcond, lvt2, &
       supersaturated, cf_rh, above_cloud_fraction_rh)
-
-    ! where the PBL scheme reports cloud, the critical RH is also at most just below the current RH
-    ! (by 0.01): the cloud there stays inside the PC2 window, so erosion thins it and longwave
-    ! cooling grows it rather than grid-mean evaporation removing it at once, and the PBL scheme's
-    ! cloud is not evaporated and added again on alternate steps
-    if (cf_on) where (l_pbl_crh) cf_rh = min(cf_rh, satw - 0.01_wp)
 
     ! after update do cloud condensation / rain evaporation --------------------------------------
     ! cloud condensation
@@ -3185,7 +3180,7 @@ module module_mp_tempo_main
   end subroutine init_cloud_fraction
 
 
-  subroutine set_critical_rh(dz1d, temp, pres, w1d, l_pbl_cld, cf_rh, cf_rhi, hpbl1d, land1d)
+  subroutine set_critical_rh(dz1d, temp, pres, qv, w1d, l_pbl_cld, cf_rh, cf_rhi, hpbl1d, land1d)
     !! critical relative humidities for the liquid (cf_rh) and ice (cf_rhi) cloud fractions
     !!
     !! liquid, by level (hgt is the height of the top of the level above the surface):
@@ -3203,13 +3198,17 @@ module module_mp_tempo_main
     !!     and that raise is reduced in low-level resolved ascent (upslope flow over terrain,
     !!     low-level convergence): by w/ascent_w_max (none at rest, all of it at ascent_w_max and
     !!     faster), fading with height above the surface over terrain_rh_decay
-    !!   where the PBL scheme has cloud:          at most cloud_fraction_rh, so that the PBL
-    !!     cloud sits inside the PC2 window (erosion is its sink) instead of evaporating at once
+    !!   where the PBL scheme has cloud:          at most cloud_fraction_rh, and at most just
+    !!     below (by 0.01) the RH at the start of the time step, so that the PBL cloud sits
+    !!     inside the PC2 window (erosion thins it, longwave cooling grows it) instead of grid-mean
+    !!     evaporation removing it at once and the PBL scheme adding it again on alternate steps
+    !! the critical RHs are set once per time step (from the state at its start) and are not
+    !! changed during it, so every process in the step sees the same values
     !! without hpbl1d, every level counts as above the boundary layer; without land1d, the
     !! column is land (as in get_constant_cloud_number)
     !!
     !! ice: cloud_fraction_rhi, lowered for thick levels (dz > 100 m) warmer than -68 C
-    real(wp), dimension(:), intent(in) :: dz1d, temp, pres, w1d
+    real(wp), dimension(:), intent(in) :: dz1d, temp, pres, qv, w1d
     logical, dimension(:), intent(in) :: l_pbl_cld
     real(wp), dimension(:), intent(out) :: cf_rh, cf_rhi
     real(wp), dimension(:), intent(in), optional :: hpbl1d
@@ -3256,7 +3255,9 @@ module module_mp_tempo_main
       endif
     enddo
 
-    where (l_pbl_cld) cf_rh = min(cf_rh, cloud_fraction_rh)
+    do k = 1, nz
+      if (l_pbl_cld(k)) cf_rh(k) = min(cf_rh(k), cloud_fraction_rh, qv(k)/calc_rslf(pres(k), temp(k)) - 0.01_wp)
+    enddo
   end subroutine set_critical_rh
 
 
