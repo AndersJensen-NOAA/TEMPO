@@ -5,7 +5,7 @@ module module_mp_tempo_main
     min_qv, roverrv, rdry, r1, r2, nt_c_max, nt_c_min, t0, nrhg, rho_g, cloud_fraction_rh, cloud_fraction_rh_pbl_water, &
     meters3_to_liters, eps, aero_max, nwfa_default, nifa_default, cf_low, xm0i, lsub, cloud_fraction_rhi, &
     nt_c_l, nt_c_o, cf_ice_snow_start, rhi_subl_margin, rhi_ascent_margin, cf_rhi_min, cf_rhi_dz_slope, &
-    ascent_lapse_zero, ascent_lapse_full, iwc_min_cloud
+    ascent_lapse_zero, ascent_lapse_full, iwc_min_cloud, terrain_rh_decay, ascent_w_max
   use module_mp_tempo_utils, only : get_nuc, get_constant_cloud_number, snow_moments, calc_rslf, calc_rsif
   use module_mp_tempo_diags, only : reflectivity_10cm, effective_radius, max_hail_diam, &
     freezing_rain
@@ -65,7 +65,7 @@ module module_mp_tempo_main
       pni_sci, prs_sci, & ! snow-ice
       prw_vcd, pnc_wcd, prv_rev, pnr_rev, & ! condensation/evaporation
       pna_rca, pna_sca, pna_gca, pnd_rcd, pnd_scd, pnd_gcd, & ! aerosol
-      prw_sgi, prw_sbl, prw_slw, prw_sge, pnc_sgs, pnc_sbl, & ! cloud fraction
+      prw_sgi, prw_sbl, prw_slw, prw_sge, pnc_sgs, pnc_sbl, prw_sls, pra_sls, pnc_sls, & ! cloud fraction
       pra_sgi, pra_sbl, pra_slw, pra_sge, pra_ini, prw_ini, pni_ini, pni_ias, pni_isf, & ! cloud fraction
       pra_wcd, pra_ide, pra_ifs, pra_wsd, pra_isb, pra_iml, pra_wfz ! cloud fraction only
   end type
@@ -169,7 +169,7 @@ module module_mp_tempo_main
     integer :: substeps_sedi, ktop_sedi, n !! sedimentation substepping variables
     real(wp) :: semi_sedi_factor !! semi-lagrangian sedimentation factor
 
-    real(dp), target, dimension(kts:kte, 104) :: tend_work !! array to store tendencies
+    real(dp), target, dimension(kts:kte, 107) :: tend_work !! array to store tendencies
     
     ! local variables
     real(wp) :: tempc, tc0, odt, sgs_nc, qc_tgt, qc_now, liq_frac_bl, cf_tgt
@@ -335,6 +335,9 @@ module module_mp_tempo_main
     tend%pra_wfz => tend_work(:, 102)
     tend%pni_isf => tend_work(:, 103)
     tend%pni_ias => tend_work(:, 104)
+    tend%prw_sls => tend_work(:, 105)
+    tend%pra_sls => tend_work(:, 106)
+    tend%pnc_sls => tend_work(:, 107)
 
     ! zero out all mp tendencies
     tend_work = 0._dp
@@ -417,7 +420,7 @@ module module_mp_tempo_main
     ! its source, is only eroded and never evaporated, and feeds the snow
     l_pbl_crh = l_pbl_liq .and. (qs1d <= r1)
 
-    call set_critical_rh(dz1d, temp, pres, l_pbl_crh, cf_rh, cf_rhi, hpbl1d, land1d)
+    call set_critical_rh(dz1d, temp, pres, w1d, l_pbl_crh, cf_rh, cf_rhi, hpbl1d, land1d)
 
     if (present(nwfa1d)) then
       if (local_first_step) then
@@ -793,6 +796,13 @@ module module_mp_tempo_main
         tend%prw_sgi(k) = 0._dp
         tend%pnc_sgs(k) = 0._dp
       endif
+      ! where the PBL scheme has cloud, its cloud already responds to the resolved ascent: no
+      ! condensation in ascent from PC2 there
+      if (l_pbl_cld(k)) then
+        tend%prw_sls(k) = 0._dp
+        tend%pra_sls(k) = 0._dp
+        tend%pnc_sls(k) = 0._dp
+      endif
       if (satw(k) > cf_rh(k) .and. satw(k) < 1.) then
         ! the liquid cloud fraction sinks are limited inside liquid_cloud_fraction by the cloud
         ! water at the start of the step; earlier tendencies may already have removed some or
@@ -818,6 +828,19 @@ module module_mp_tempo_main
           (tend%prw_sge(k) + tend%prw_sgi(k) + tend%prw_slw(k) + tend%prw_sbl(k))
         qcfracten(k) = qcfracten(k) + tend%pra_sgi(k) + tend%pra_slw(k) + tend%pra_sbl(k) + tend%pra_sge(k)
      endif
+      ! condensation in resolved ascent (PC2 large-scale forcing) wherever there is liquid cloud
+      ! below water saturation, inside or outside the PC2 window: no more than half the vapor,
+      ! and the fraction no more than 1
+      if (tend%prw_sls(k) > 0._dp) then
+        tend%prw_sls(k) = min(tend%prw_sls(k), 0.5_dp*max(0._wp, qv(k) + qvten(k)*dt)*odt)
+        tend%pra_sls(k) = min(tend%pra_sls(k), max(0._wp, 1._wp - (qca1d(k) + qcfracten(k)*dt))*odt)
+        qvten(k) = qvten(k) - tend%prw_sls(k)
+        qcten(k) = qcten(k) + tend%prw_sls(k)
+        ncten(k) = ncten(k) + tend%pnc_sls(k)
+        nwfaten(k) = nwfaten(k) - tend%pnc_sls(k)
+        tten(k) = tten(k) + lvap(k)*ocp(k)*tend%prw_sls(k)
+        qcfracten(k) = qcfracten(k) + tend%pra_sls(k)
+      endif
       tten(k) = tten(k) + lsub*ocp(k)*tend%prw_ini(k)
 
       if (qi1d(k) <= r1) then
@@ -3177,7 +3200,7 @@ module module_mp_tempo_main
   end subroutine init_cloud_fraction
 
 
-  subroutine set_critical_rh(dz1d, temp, pres, l_pbl_cld, cf_rh, cf_rhi, hpbl1d, land1d)
+  subroutine set_critical_rh(dz1d, temp, pres, w1d, l_pbl_cld, cf_rh, cf_rhi, hpbl1d, land1d)
     !! critical relative humidities for the liquid (cf_rh) and ice (cf_rhi) cloud fractions
     !!
     !! liquid, by level (hgt is the height of the top of the level above the surface):
@@ -3192,18 +3215,21 @@ module module_mp_tempo_main
     !!       stable on both sides (the top of a mixed layer under an inversion is not)
     !!     - cold: below freezing, ice takes the vapor that liquid would need (none at 0 C, full
     !!       at 253.15 K, where new liquid cloud stops)
+    !!     and that raise is reduced in low-level resolved ascent (upslope flow over terrain,
+    !!     low-level convergence): by w/ascent_w_max (none at rest, all of it at ascent_w_max and
+    !!     faster), fading with height above the surface over terrain_rh_decay
     !!   where the PBL scheme has cloud:          at most cloud_fraction_rh, so that the PBL
     !!     cloud sits inside the PC2 window (erosion is its sink) instead of evaporating at once
     !! without hpbl1d, every level counts as above the boundary layer; without land1d, the
     !! column is land (as in get_constant_cloud_number)
     !!
     !! ice: cloud_fraction_rhi, lowered for thick levels (dz > 100 m) warmer than -68 C
-    real(wp), dimension(:), intent(in) :: dz1d, temp, pres
+    real(wp), dimension(:), intent(in) :: dz1d, temp, pres, w1d
     logical, dimension(:), intent(in) :: l_pbl_cld
     real(wp), dimension(:), intent(out) :: cf_rh, cf_rhi
     real(wp), dimension(:), intent(in), optional :: hpbl1d
     integer, intent(in), optional :: land1d
-    real(wp) :: hgt, hgt_pbl, lapse, stable, cold
+    real(wp) :: hgt, hgt_pbl, lapse, stable, cold, ascent
     logical :: is_ocean
     integer :: k, nz
 
@@ -3237,7 +3263,11 @@ module module_mp_tempo_main
         endif
         ! cold: 0 at 0 C and warmer, 1 at 253.15 K and colder
         cold = max(0._wp, min(1._wp, (t0 - temp(k)) / (t0 - 253.15_wp)))
-        cf_rh(k) = cloud_fraction_rh + max(stable, cold)*(cloud_fraction_rh_pbl_water - cloud_fraction_rh)
+        ! low-level resolved ascent: 0 at rest, 1 at ascent_w_max and faster, fading with height
+        ! above the surface
+        ascent = max(0._wp, min(1._wp, w1d(k)/ascent_w_max)) * exp(-(hgt - 0.5_wp*dz1d(k))/terrain_rh_decay)
+        cf_rh(k) = cloud_fraction_rh + max(stable, cold)*(1._wp - ascent) &
+          * (cloud_fraction_rh_pbl_water - cloud_fraction_rh)
       endif
     enddo
 
@@ -3321,6 +3351,19 @@ module module_mp_tempo_main
             endif 
           endif 
 
+          ! condensation in resolved ascent (PC2 large-scale forcing, as for ice in
+          ! ice_cloud_fraction): the cloudy part stays saturated as the ascent cools it, so the
+          ! cloud water grows at C*ls_cond and the fraction at G*ls_cond. Wherever there is liquid
+          ! cloud below water saturation (not only inside the PC2 window, so also where the
+          ! critical RH is cloud_fraction_rh_pbl_water), at all temperatures where there is
+          ! cloud water. The new cloud area gets activated droplets
+          if (w1d(k) > 0._wp .and. ssatw(k) < 0._wp) then
+            tend%pra_sls(k) = max(0._wp, gterm*ls_cond)
+            tend%prw_sls(k) = max(0._wp, qcfrac_*ls_cond)
+            if (present(nc1d)) tend%pnc_sls(k) = activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)) &
+              * orho * tend%pra_sls(k)
+          endif
+
           ! erosion (Morcrette 2012)
           if (ssatw(k) > (cf_rh(k)-0.99_wp) .and. ssatw(k) < 0._wp) then
              ! Morcrette (2012) eq. 10 gives the size of the erosion sink, alpha*K*C(1-C)*(qs-qv) > 0
@@ -3347,6 +3390,9 @@ module module_mp_tempo_main
             tend%prw_sgi(k) = 0.
             tend%prw_slw(k) = 0.
             tend%pra_slw(k) = 0.
+            tend%prw_sls(k) = 0.
+            tend%pra_sls(k) = 0.
+            tend%pnc_sls(k) = 0.
             if (present(nc1d)) tend%pnc_sgs(k) = -nc1d(k)*odt
           endif
 
@@ -3359,6 +3405,9 @@ module module_mp_tempo_main
             tend%prw_sgi(k) = 0.
             tend%prw_slw(k) = 0.
             tend%pra_slw(k) = 0.
+            tend%prw_sls(k) = 0.
+            tend%pra_sls(k) = 0.
+            tend%pnc_sls(k) = 0.
             if (present(nc1d)) tend%pnc_sgs(k) = -nc1d(k)*odt
          endif
 
