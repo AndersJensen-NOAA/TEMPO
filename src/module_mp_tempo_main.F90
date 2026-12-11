@@ -689,11 +689,10 @@ module module_mp_tempo_main
       supersaturated, cf_rh, above_cloud_fraction_rh)
 
     ! where the PBL scheme reports cloud (no cloud ice or snow), the critical RH is also at most just below the current RH
-    ! (by 0.02: the erosion and longwave terms in liquid_cloud_fraction need RH above cf_rh + 0.01):
-    ! the cloud there stays inside the PC2 window, so erosion thins it and longwave cooling grows it
-    ! rather than grid-mean evaporation removing it at once, and the PBL scheme's cloud is not
-    ! evaporated and added again on alternate steps
-    if (cf_on) where (l_pbl_crh) cf_rh = min(cf_rh, satw - 0.02_wp)
+    ! (by 0.01): the cloud there stays inside the PC2 window, so erosion thins it and longwave
+    ! cooling grows it rather than grid-mean evaporation removing it at once, and the PBL scheme's
+    ! cloud is not evaporated and added again on alternate steps
+    if (cf_on) where (l_pbl_crh) cf_rh = min(cf_rh, satw - 0.01_wp)
 
     ! after update do cloud condensation / rain evaporation --------------------------------------
     ! cloud condensation
@@ -778,7 +777,7 @@ module module_mp_tempo_main
     zero_ssati = 0._wp
     call get_t1_subl(rho, temp, qvsi, tcond, diffu, zero_ssati, t1_dep)
 
-    call ice_cloud_fraction(dz1d, temp, cf_rhi, l_qi, rho, qv, qvsi, qi1d, l_qs, qs1d, ssati, qia1d, &
+    call ice_cloud_fraction(dz1d, temp, cf_rhi, l_qi, rho, qv, qvsi, qi1d, l_qs, qs1d, ssati, ssatw, qia1d, &
       qca1d, qiten_bl1d, qiten, w1d, ocp, ascent_scale, ni1d, ni, ilami, diffu, t1_dep, tend, dt, odt)
 
     call liquid_cloud_fraction(cf_rh=cf_rh, temp=temp, pres=pres, dz1d=dz1d, l_qc=l_qc, l_qr=l_qr, rho=rho, qv=qv, &
@@ -3022,13 +3021,13 @@ module module_mp_tempo_main
   end subroutine rain_evaporation
 
 
-  subroutine ice_cloud_fraction(dz1d, temp, cf_rhi, l_qi, rho, qv, qvsi, qi1d, l_qs, qs1d, ssati, qifrac1d, &
+  subroutine ice_cloud_fraction(dz1d, temp, cf_rhi, l_qi, rho, qv, qvsi, qi1d, l_qs, qs1d, ssati, ssatw, qifrac1d, &
       qcfrac1d, qiten_bl1d, qiten, w1d, ocp, ascent_scale, ni1d, ni, ilami, diffu, t1_dep, tend, dt, odt)
-    use module_mp_tempo_params, only : rv, eps, lsub, demott_nuc_ssati, ascent_min_qfz, c_cube, oig1, cig, ascent_w_max, ascent_new_ice_frac, &
+    use module_mp_tempo_params, only : rv, eps, lsub, demott_nuc_ssati, demott_nuc_tempc, ascent_min_qfz, c_cube, oig1, cig, ascent_w_max, ascent_new_ice_frac, &
       max_ni
 
     real(wp), intent(in) :: dt, odt
-    real(wp), dimension(:), intent(in) :: dz1d, temp, rho, qv, qvsi, ssati, qi1d, qs1d, qifrac1d, &
+    real(wp), dimension(:), intent(in) :: dz1d, temp, rho, qv, qvsi, ssati, ssatw, qi1d, qs1d, qifrac1d, &
       qcfrac1d, w1d, ocp, qiten_bl1d, qiten, cf_rhi, ascent_scale, ni1d, ni, diffu, t1_dep
     real(dp), dimension(:), intent(in) :: ilami
     logical, dimension(:), intent(in) :: l_qi, l_qs
@@ -3051,10 +3050,18 @@ module module_mp_tempo_main
           ! new ice from vapor forms by nucleation, so it covers the part of the grid box where the
           ! local RHi exceeds the nucleation threshold RH_nuc = 1 + demott_nuc_ssati. With a top-hat
           ! PDF of half-width w = 1 - cf_rhi (as used for liquid initiation in liquid_cloud_fraction),
-          ! C = (RHi + w - RH_nuc)/(2w), limited to [cf_low, 1]
-          if (qiten(k)*dt > r1) tend%pra_ini(k) = max(cf_low, min( &
-            (ssati(k) + 1._wp + (1._wp-cf_rhi(k)) - (1._wp + demott_nuc_ssati)) / (2._wp*(1._wp-cf_rhi(k))), &
-            1._wp))*odt
+          ! C = (RHi + w - RH_nuc)/(2w), limited to [cf_low, 1]. At or above the original
+          ! nucleation thresholds (grid-mean RHi >= RH_nuc, or water saturation below
+          ! demott_nuc_tempc) the whole grid box nucleates (as in ice_nucleation): C = 1
+          if (qiten(k)*dt > r1) then
+            if (ssati(k) >= demott_nuc_ssati .or. (ssatw(k) > eps .and. temp(k)-t0 < demott_nuc_tempc)) then
+              tend%pra_ini(k) = 1._wp*odt
+            else
+              tend%pra_ini(k) = max(cf_low, min( &
+                (ssati(k) + 1._wp + (1._wp-cf_rhi(k)) - (1._wp + demott_nuc_ssati)) / (2._wp*(1._wp-cf_rhi(k))), &
+                1._wp))*odt
+            endif
+          endif
        endif
     endif
 
@@ -3287,7 +3294,7 @@ module module_mp_tempo_main
       ! tendencies are grid-mean
       if (.not. l_qc(k) .and. .not. l_qr(k)) then
 
-         if (ssatw(k) > (cf_rh(k)-0.99_wp) .and. ssatw(k) < 0._wp) then
+         if (ssatw(k) > (cf_rh(k)-1._wp) .and. ssatw(k) < 0._wp) then
             if (temp(k) > 253.15) then            
                tend%pra_sgi(k) = tend%pra_sgi(k) + 0.5_dp/bs*(bs+qc_mean) * odt
                tend%prw_sgi(k) = tend%prw_sgi(k) + tend%pra_sgi(k)*0.5_dp*(bs+qc_mean) ! kg/kg/s
@@ -3317,7 +3324,7 @@ module module_mp_tempo_main
           gterm = 0.5_wp*term1/term2
 
           ! radiation
-          if (ssatw(k) > (cf_rh(k)-0.99_wp) .and. ssatw(k) < 0._wp) then          
+          if (ssatw(k) > (cf_rh(k)-1._wp) .and. ssatw(k) < 0._wp) then          
              tend%pra_slw(k) = -gterm*al*dqsdT*thten_lwrad1d(k) * theta_to_temp
              tend%prw_slw(k) = -qcfrac_*al*dqsdT*thten_lwrad1d(k) * theta_to_temp       
           endif
@@ -3330,7 +3337,7 @@ module module_mp_tempo_main
           endif 
 
           ! erosion (Morcrette 2012)
-          if (ssatw(k) > (cf_rh(k)-0.99_wp) .and. ssatw(k) < 0._wp) then
+          if (ssatw(k) > (cf_rh(k)-1._wp) .and. ssatw(k) < 0._wp) then
              ! Morcrette (2012) eq. 10 gives the size of the erosion sink, alpha*K*C(1-C)*(qs-qv) > 0
              ! in subsaturated air (alpha = 1/3, K = 3e-4 s-1); prw_sge is the signed cloud water tendency
              tend%prw_sge(k) = -0.3333_wp * 3.e-4_wp * qcfrac1d(k) * (1._wp - qcfrac1d(k))*(qvs(k)-qv(k))
@@ -4179,11 +4186,13 @@ module module_mp_tempo_main
         !> freezing of aqueous aerosols is based on [Koop et al. (2000)](https://doi.org/10.1038/35020537)
         xni = ns(k)+ni(k) + (tend%pni_rfz(k)+tend%pni_wfz(k)+tend%pni_inu(k))*dt
         if (present(nwfa1d)) then
-          if (cldfra .and. .not. l_qi(k)) then
-            ! with cloud fraction on and no ice in the grid box, homogeneous freezing happens in
-            ! the moist part of the top-hat PDF (half-width w = 1 - cf_rhi) where the local RHi
-            ! exceeds 1.4: it uses the mean local supersaturation of that part (converted to
-            ! water supersaturation) and is scaled by that part's fraction of the grid box
+          if (cldfra .and. .not. l_qi(k) .and. ssati(k) < 0.4_wp) then
+            ! with cloud fraction on, no ice in the grid box and the grid mean below the original
+            ! threshold (RHi 1.4), homogeneous freezing happens in the moist part of the top-hat
+            ! PDF (half-width w = 1 - cf_rhi) where the local RHi exceeds 1.4: it uses the mean
+            ! local supersaturation of that part (converted to water supersaturation) and is
+            ! scaled by that part's fraction of the grid box. At or above the threshold it is
+            ! the original grid-mean freezing (below)
             w_pdf = 1._wp - cf_rhi(k)
             rhi_hi = ssati(k) + 1._wp + w_pdf
             if ((xni <= max_ni) .and. (temp(k) < 238._wp) .and. (rhi_hi > 1.4_wp)) then
@@ -4206,7 +4215,11 @@ module module_mp_tempo_main
         ! in ice_cloud_fraction (top-hat PDF above the nucleation threshold); nucleation gives a
         ! number per volume, so the grid-mean number and mass are scaled by that fraction and the
         ! in-cloud number equals the nucleated number
-        if (cldfra .and. .not. l_qi(k)) then
+        ! At or above the original thresholds (grid-mean RHi >= 1 + demott_nuc_ssati, or water
+        ! saturation below demott_nuc_tempc) the whole grid box nucleates, as with the cloud
+        ! fraction off
+        if (cldfra .and. .not. l_qi(k) .and. .not. (ssati(k) >= demott_nuc_ssati .or. &
+          (ssatw(k) > eps .and. tempc < demott_nuc_tempc))) then
           new_ice_frac = max(cf_low, min((ssati(k) + 1._wp + (1._wp-cf_rhi(k)) - &
             (1._wp + demott_nuc_ssati)) / (2._wp*(1._wp-cf_rhi(k))), 1._wp))
           tend%pni_inu(k) = tend%pni_inu(k) * new_ice_frac
