@@ -131,7 +131,7 @@ module module_mp_tempo_main
 
     logical, dimension(kts:kte) :: l_qc, l_qi, l_qr, l_qs, l_qg, l_qh !! hydrometeor existence logicals
     logical, dimension(kts:kte) :: l_pbl_cld !! the PBL scheme reports partial cloud (cloud fraction on)
-    logical, dimension(kts:kte) :: l_pbl_liq !! l_pbl_cld with a liquid share
+    logical, dimension(kts:kte) :: l_pbl_liq !! l_pbl_cld warmer than 240 K: the PBL scheme's cloud is used as liquid
     logical, dimension(kts:kte) :: l_pbl_new !! l_pbl_liq with no cloud water: the PBL cloud is added
     logical, dimension(kts:kte) :: l_pbl_crh !! l_pbl_liq: the lower critical RH applies
     logical, dimension(kts:kte) :: l_pbl_src !! the subgrid PBL cloud fraction source is active this step
@@ -172,7 +172,7 @@ module module_mp_tempo_main
     real(dp), target, dimension(kts:kte, 104) :: tend_work !! array to store tendencies
     
     ! local variables
-    real(wp) :: tempc, tc0, odt, sgs_nc, qc_tgt, qc_now, liq_frac_bl, cf_tgt
+    real(wp) :: tempc, tc0, odt, sgs_nc, qc_tgt, qc_now, cf_tgt
     real(wp) :: cf_avail, cf_pos, cf_neg, cf_ratio !! limiter for the liquid cloud fraction sinks
     real(wp) :: subl_loss, qi_grid_after !! ice sublimation fraction update
     real(wp) :: frac_cd, frac_nc !! fractions that scale the condensation mass and number rates (cloud fraction on)
@@ -401,13 +401,12 @@ module module_mp_tempo_main
       rho(k) = roverrv*pres(k)/(rdry*temp(k)*(qv(k)+roverrv))
     enddo
 
-    ! levels where the PBL scheme reports partial cloud (cloud fraction scheme only). Only the
-    ! liquid share of its condensate is used, with the PBL scheme's own ramp (MYNN: all liquid
-    ! above 269 K, none below 240 K; subgrid PBL cloud, below)
+    ! levels where the PBL scheme reports partial cloud (cloud fraction scheme only). Its cloud
+    ! is used as liquid (subgrid PBL cloud, below)
     l_pbl_cld = .false.
     if (cf_on .and. present(qcfrac_bl1d)) l_pbl_cld = (qcfrac_bl1d > 0.05_wp)
-    ! of those, the levels for the liquid share: warmer than 240 K. The liquid share is added and
-    ! topped up there, with or without ice or snow (the top-up not under rain)
+    ! of those, the levels warmer than 240 K. The PBL cloud is added and topped up there, with
+    ! or without ice or snow (the top-up not under rain)
     l_pbl_liq = l_pbl_cld .and. (temp > 240._wp)
     ! of those, the levels where the PBL cloud is added: only where the grid box has no cloud
     ! water (rain may be present). Where TEMPO already has cloud water, PC2 evolves it
@@ -849,34 +848,30 @@ module module_mp_tempo_main
          endif
       endif
       
-      ! subgrid PBL cloud: where the PBL scheme has cloud (qcfrac_bl > 0.05), only its liquid
-      ! is used, with the PBL scheme's liquid share (liq_frac_bl; MYNN: all liquid above 269 K,
-      ! none below 240 K). qc_bl is already the PBL scheme's liquid (MYNN applies liq_frac_bl to
-      ! it), but qcfrac_bl is its total cloud area, so only the area (and the Gultepe and Isaac
-      ! floor, which is computed from that area) is scaled by liq_frac_bl; the in-cloud water is
-      ! then the PBL scheme's. No ice is added: seeding ice into the ice-supersaturated air
-      ! around the PBL scheme's cloud makes snow there.
-      ! Liquid share: where the grid box has no cloud water (l_pbl_new; ice, snow or rain may be
-      ! present), it is a source: cloud water from vapor up to the PBL scheme's grid-mean cloud
-      ! water (qc_bl, with the liquid share of the Gultepe and Isaac (2007) relation as a floor),
-      ! with activated droplets, and cloud fraction up to the liquid share of qcfrac_bl. Once
-      ! TEMPO has the cloud, PC2 evolves it, evaporation and erosion are the sinks, and without
-      ! rain the PBL scheme also tops it up (below).
-      liq_frac_bl = min(1._wp, max(0._wp, (temp(k) - 240._wp)/29._wp))
+      ! subgrid PBL cloud: where the PBL scheme has cloud (qcfrac_bl > 0.05) warmer than 240 K,
+      ! its cloud water and cloud area are used in full as liquid. With TEMPO cloud fraction,
+      ! MPAS passes MYNN-EDMF's mass-flux cloud only (bl_mynn_cloudpdf < 0), whose qc_bl is the
+      ! plume's condensate (plume condensation makes liquid only) and is not split into liquid
+      ! and ice. No ice is added: seeding ice into the ice-supersaturated air around the PBL
+      ! scheme's cloud makes snow there.
+      ! Where the grid box has no cloud water (l_pbl_new; ice, snow or rain may be present), it is
+      ! a source: cloud water from vapor up to the PBL scheme's grid-mean cloud water (qc_bl,
+      ! with the Gultepe and Isaac (2007) relation as a floor), with activated droplets, and
+      ! cloud fraction up to qcfrac_bl. Once TEMPO has the cloud, PC2 evolves it, evaporation and
+      ! erosion are the sinks, and without rain the PBL scheme also tops it up (below).
       cf_tgt = 0._wp
       qc_tgt = 0._wp
       if (l_pbl_cld(k)) then
-        cf_tgt = liq_frac_bl*min(qcfrac_bl1d(k), 1._wp)
-        qc_tgt = max(qc_bl1d(k), liq_frac_bl*(min(qcfrac_bl1d(k), 1._wp)**(1./0.78))/5.57/1000.)
+        cf_tgt = min(qcfrac_bl1d(k), 1._wp)
+        qc_tgt = max(qc_bl1d(k), (min(qcfrac_bl1d(k), 1._wp)**(1./0.78))/5.57/1000.)
       endif
       if (l_pbl_new(k) .and. .not. l_qc(k) .and. satw(k) < 1._wp) then
-        ! new cloud area: the liquid share of the PBL scheme's fraction beyond TEMPO's (fraction
+        ! new cloud area: the PBL scheme's fraction beyond TEMPO's (fraction
         ! so far plus this step's tendencies)
         tend%pra_sbl(k) = max(0._wp, cf_tgt - (qca1d(k) + qcfracten(k)*dt))*odt
         if (tend%pra_sbl(k) > 0._dp) then
           ! the new area gets the PBL scheme's in-cloud water and activated droplets
-          ! (no more than the liquid share of the PBL scheme's grid-mean water and the activated
-          ! number in all)
+          ! (no more than the PBL scheme's grid-mean water and the activated number in all)
           qc_now = max(0._wp, qc1d(k) + qcten(k)*dt)
           tend%prw_sbl(k) = min(qc_tgt/cf_tgt*tend%pra_sbl(k), max(0._wp, qc_tgt - qc_now)*odt, &
             0.5_wp*max(0._wp, qv(k) + qvten(k)*dt)*odt)
@@ -895,15 +890,14 @@ module module_mp_tempo_main
       elseif (l_pbl_liq(k) .and. l_qc(k) .and. qr1d(k) <= r1 .and. satw(k) < 1._wp) then
         ! top-up: where TEMPO already has cloud water, there is no rain and the air is
         ! subsaturated, the cloud water is topped up toward the PBL scheme's grid-mean cloud water
-        ! (from vapor, with activated droplets) and the fraction toward the liquid share of the
-        ! PBL scheme's. Not under rain: rain collecting the topped-up cloud turns vapor into rain
+        ! (from vapor, with activated droplets) and the fraction toward the PBL scheme's. Not
+        ! under rain: rain collecting the topped-up cloud turns vapor into rain
         ! through it (drizzle from every PBL cloud and too much reflectivity)
         qc_now = max(0._wp, qc1d(k) + qcten(k)*dt)
         tend%prw_sbl(k) = min(max(0._wp, qc_tgt - qc_now)*odt, 0.5_wp*max(0._wp, qv(k) + qvten(k)*dt)*odt)
         tend%pra_sbl(k) = max(0._wp, cf_tgt - (qca1d(k) + qcfracten(k)*dt))*odt
         if (tend%prw_sbl(k) > 0._dp) then
-          ! droplets up to the activated number over the liquid share of the PBL scheme's
-          ! fraction (grid mean)
+          ! droplets up to the activated number over the PBL scheme's fraction (grid mean)
           sgs_nc = max(max(qcfrac_bl1d(k), 0.1)*nt_c_min, activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)))
           if (present(nc1d)) tend%pnc_sbl(k) = max(0._wp, sgs_nc/rho(k)*cf_tgt - &
             (nc1d(k) + ncten(k)*dt))*odt
