@@ -406,7 +406,7 @@ module module_mp_tempo_main
     l_pbl_cld = .false.
     if (cf_on .and. present(qcfrac_bl1d)) l_pbl_cld = (qcfrac_bl1d > 0.05_wp)
     ! of those, the levels warmer than 240 K. The PBL cloud is added and topped up there, with
-    ! or without ice or snow (the top-up not under rain)
+    ! or without ice, snow or rain
     l_pbl_liq = l_pbl_cld .and. (temp > 240._wp)
     ! of those, the levels where the PBL cloud is added: only where the grid box has no cloud
     ! water (rain may be present). Where TEMPO already has cloud water, PC2 evolves it
@@ -858,7 +858,7 @@ module module_mp_tempo_main
       ! a source: cloud water from vapor up to the PBL scheme's grid-mean cloud water (qc_bl,
       ! with the Gultepe and Isaac (2007) relation as a floor), with activated droplets, and
       ! cloud fraction up to qcfrac_bl. Once TEMPO has the cloud, PC2 evolves it, evaporation and
-      ! erosion are the sinks, and without rain the PBL scheme also tops it up (below).
+      ! erosion are the sinks, and the PBL scheme also tops it up (below).
       cf_tgt = 0._wp
       qc_tgt = 0._wp
       if (l_pbl_cld(k)) then
@@ -887,12 +887,10 @@ module module_mp_tempo_main
           qca_src(k) = qca1d(k)
           qcfracten(k) = qcfracten(k) + tend%pra_sbl(k)
         endif
-      elseif (l_pbl_liq(k) .and. l_qc(k) .and. qr1d(k) <= r1 .and. satw(k) < 1._wp) then
-        ! top-up: where TEMPO already has cloud water, there is no rain and the air is
-        ! subsaturated, the cloud water is topped up toward the PBL scheme's grid-mean cloud water
-        ! (from vapor, with activated droplets) and the fraction toward the PBL scheme's. Not
-        ! under rain: rain collecting the topped-up cloud turns vapor into rain
-        ! through it (drizzle from every PBL cloud and too much reflectivity)
+      elseif (l_pbl_liq(k) .and. l_qc(k) .and. satw(k) < 1._wp) then
+        ! top-up: where TEMPO already has cloud water and the air is subsaturated, the cloud
+        ! water is topped up toward the PBL scheme's grid-mean cloud water (from vapor, with
+        ! activated droplets) and the fraction toward the PBL scheme's, with or without rain
         qc_now = max(0._wp, qc1d(k) + qcten(k)*dt)
         tend%prw_sbl(k) = min(max(0._wp, qc_tgt - qc_now)*odt, 0.5_wp*max(0._wp, qv(k) + qvten(k)*dt)*odt)
         tend%pra_sbl(k) = max(0._wp, cf_tgt - (qca1d(k) + qcfracten(k)*dt))*odt
