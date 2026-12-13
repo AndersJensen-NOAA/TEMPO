@@ -66,8 +66,9 @@ module module_mp_tempo_main
       prw_vcd, pnc_wcd, prv_rev, pnr_rev, & ! condensation/evaporation
       pna_rca, pna_sca, pna_gca, pnd_rcd, pnd_scd, pnd_gcd, & ! aerosol
       prw_sgi, prw_sbl, prw_slw, prw_sge, pnc_sgs, pnc_sbl, & ! cloud fraction
-      pra_sgi, pra_sbl, pra_slw, pra_sge, pra_ini, prw_ini, pni_ini, pni_ias, pni_isf, prw_wbf, pra_wbf, & ! cloud fraction
-      pra_wcd, pra_ide, pra_ifs, pra_wsd, pra_isb, pra_iml, pra_wfz ! cloud fraction only
+      pra_sgi, pra_sbl, pra_slw, pra_sge, pra_ini, prw_ini, pni_ini, pni_ias, pni_isf, & ! cloud fraction
+      pra_wcd, pra_ide, pra_ifs, pra_wsd, pra_isb, pra_iml, pra_wfz, & ! cloud fraction only
+      prw_las, pra_las ! liquid growth in the assumed ascent
   end type
 
   interface get_cloud_number
@@ -161,7 +162,6 @@ module module_mp_tempo_main
     real(wp), dimension(kts:kte) :: qia_start !! ice fraction before the fall-streak update
     real(wp), dimension(kts:kte) :: frac_before !! liquid fraction before sedimentation
     real(wp) :: frac_inc !! in-place cloud fraction increment
-    real(wp) :: ice_in, fs_weight !! ice falling into a layer in the step, and its share of the layer's ice
     real(wp), parameter :: fall_streak_shear = 1.5e-4_wp !! assumed wind shear for ice fall streaks \([s^{-1}]\) (PC2)
     real(wp), dimension(:), allocatable :: xncx, xngx, xqbx, ncsave !! temporary arrays
 
@@ -175,12 +175,10 @@ module module_mp_tempo_main
     ! local variables
     real(wp) :: tempc, tc0, odt, sgs_nc, qc_tgt, qc_now, cf_tgt
     real(wp) :: cf_avail, cf_pos, cf_neg, cf_ratio !! limiter for the liquid cloud fraction sinks
-    real(wp) :: qc_before !! grid-mean cloud water before the Bergeron transfer
     real(wp) :: subl_loss, qi_grid_after !! ice sublimation fraction update
     real(wp) :: frac_cd, frac_nc !! fractions that scale the condensation mass and number rates (cloud fraction on)
     real(wp), dimension(kts:kte) :: cf_rh, cf_rhi
-    real(wp), dimension(kts:kte) :: ssati_dep !! ice supersaturation seen by depositional growth (cloud fraction on: liquid and ice overlap)
-    real(wp), dimension(kts:kte) :: f_wbf !! share of the depositional growth fed by cloud water (Bergeron, in the liquid and ice overlap)
+    real(wp), dimension(kts:kte) :: ssati_dep !! ice supersaturation seen by deposition (minimum overlap with liquid)
     real(wp) :: ov_frac, ssatw_ov, ssati_rest
     real(wp), dimension(kts:kte) :: ascent_scale !! strength of the assumed ascent from the local lapse rate (0 to 1)
     real(wp) :: lapse, dz_lapse
@@ -340,8 +338,8 @@ module module_mp_tempo_main
     tend%pra_wfz => tend_work(:, 102)
     tend%pni_isf => tend_work(:, 103)
     tend%pni_ias => tend_work(:, 104)
-    tend%prw_wbf => tend_work(:, 105)
-    tend%pra_wbf => tend_work(:, 106)
+    tend%prw_las => tend_work(:, 105)
+    tend%pra_las => tend_work(:, 106)
 
     ! zero out all mp tendencies
     tend_work = 0._dp
@@ -589,26 +587,21 @@ module module_mp_tempo_main
         qcfrac1d=qca1d, qifrac1d=qia1d, rr=rr, nr=nr, ilamr=ilamr, cldfra=cf_on, &
         l_qi=l_qi, cf_rhi=cf_rhi, tend=tend, dt=dt, odt=odt)
     endif 
-    ! liquid and ice overlap: with cloud fraction on, in the liquid cloud window (cf_rh < RH < 1),
-    ! the liquid and the ice (and snow, taken to share the ice fraction) are assumed to be
-    ! segregated (minimum overlap): they share only the area max(0, C_liq + C_ice - 1). In that
-    ! overlap the droplets hold the air at water saturation and the ice grows at the expense of
-    ! the liquid (Bergeron); the rest of the ice sees the vapor outside the liquid cloud,
-    ! (qv - C_liq*qvs)/(1 - C_liq), which is below the grid mean. Deposition is linear in the ice
-    ! supersaturation, so it uses the area-weighted supersaturation of the two parts (ssati_dep),
-    ! and f_wbf is the share of it in the overlap
+    ! minimum overlap of liquid and ice cloud in the liquid cloud window (cf_rh < RHw < 1):
+    ! the two fractions overlap only by max(0, Cl + Ci - 1). Ice inside the liquid sees water
+    ! saturation; ice outside it sees the clear-air vapor, q_rest = (qv - Cl*qvs)/(1 - Cl).
+    ! Deposition uses the ice-fraction-weighted mean of the two. Phased in with level thickness
+    ! (dz_ramp): none at 100 m and thinner, where deposition sees the grid-mean vapor.
     ssati_dep = ssati
-    f_wbf = 0._wp
     if (cf_on) then
       do k = 1, nz
         if (l_qc(k) .and. qca1d(k) > 0._wp .and. satw(k) > cf_rh(k) .and. satw(k) < 1._wp) then
           ov_frac = min(1._wp, max(0._wp, qca1d(k) + qia1d(k) - 1._wp) / max(qia1d(k), cf_low))
           ssatw_ov = qvs(k)/qvsi(k) - 1._wp
           ssati_rest = ssati(k)
-          if (qca1d(k) < 1._wp) ssati_rest = max(0._wp, qv(k) - qca1d(k)*qvs(k)) / &
-            (1._wp - qca1d(k)) / qvsi(k) - 1._wp
-          ssati_dep(k) = ov_frac*ssatw_ov + (1._wp - ov_frac)*ssati_rest
-          if (ssati_dep(k) > 0._wp) f_wbf(k) = min(1._wp, ov_frac*ssatw_ov/ssati_dep(k))
+          if (qca1d(k) < 1._wp) ssati_rest = max(0._wp, qv(k) - qca1d(k)*qvs(k)) / (1._wp - qca1d(k)) / qvsi(k) - 1._wp
+          ssati_dep(k) = ssati(k) + dz_ramp(dz1d(k)) * &
+            (ov_frac*ssatw_ov + (1._wp - ov_frac)*ssati_rest - ssati(k))
         endif
       enddo
     endif
@@ -800,12 +793,12 @@ module module_mp_tempo_main
     call get_t1_subl(rho, temp, qvsi, tcond, diffu, zero_ssati, t1_dep)
 
     call ice_cloud_fraction(dz1d, temp, cf_rhi, l_qi, rho, qv, qvsi, qi1d, l_qs, qs1d, ssati, ssatw, qia1d, &
-      qca1d, qiten_bl1d, qiten, w1d, ocp, ascent_scale, ni1d, ni, ilami, diffu, t1_dep, tend, dt, odt)
+      qca1d, l_qc, qiten_bl1d, qiten, w1d, ocp, ascent_scale, ni1d, ni, ilami, diffu, t1_dep, tend, dt, odt)
 
     call liquid_cloud_fraction(cf_rh=cf_rh, temp=temp, pres=pres, dz1d=dz1d, l_qc=l_qc, l_qr=l_qr, rho=rho, qv=qv, &
       qvs=qvs, qc1d=qc1d, nc1d=nc1d, qcfrac1d=qca1d, w1d=w1d, lvap=lvap, ocp=ocp, &
       ssatw=ssatw, thten_swrad1d=thten_swrad1d, thten_lwrad1d=thten_lwrad1d, &
-      qvten_bl1d=qvten_bl1d, qcten_bl1d=qcten_bl1d, thten_bl1d=thten_bl1d, nwfa=nwfa, qc_bl1d=qc_bl1d, qcfrac_bl1d=qcfrac_bl1d, tend=tend, dt=dt, odt=odt)
+      qvten_bl1d=qvten_bl1d, qcten_bl1d=qcten_bl1d, thten_bl1d=thten_bl1d, nwfa=nwfa, qc_bl1d=qc_bl1d, qcfrac_bl1d=qcfrac_bl1d, ascent_scale=ascent_scale, tend=tend, dt=dt, odt=odt)
 
     do k = 1, nz
       ! where the PBL scheme has cloud, its cloud is the initiation (subgrid PBL cloud source,
@@ -816,32 +809,12 @@ module module_mp_tempo_main
         tend%pnc_sgs(k) = 0._dp
       endif
       if (satw(k) > cf_rh(k) .and. satw(k) < 1.) then
-        ! Bergeron process in the liquid cloud window: grid-mean condensation and evaporation are
-        ! off here, so deposition on ice, snow, graupel and hail would take vapor from the whole
-        ! box while the liquid stays, and the liquid would then all evaporate in one step when the
-        ! RH falls to cf_rh. Inside the liquid cloud the air is held at water saturation by the
-        ! droplets, which relax in seconds: the deposition in the overlap of the liquid with the
-        ! ice and snow (its share f_wbf, minimum overlap, set before ice_processes) is fed by
-        ! evaporating cloud water instead. The liquid fraction shrinks with the cloud water as for
-        ! evaporation (PC2, Wilson et al. 2008)
-        tend%prw_wbf(k) = f_wbf(k) * (max(0._dp, tend%pri_ide(k)) + max(0._dp, tend%prs_ide(k)) + &
-          max(0._dp, tend%prs_sde(k)) + max(0._dp, tend%prg_gde(k)) + max(0._dp, tend%prh_hde(k))) / rho(k)
-        qc_before = max(0._wp, qc1d(k) + qcten(k)*dt)
-        tend%prw_wbf(k) = min(tend%prw_wbf(k), qc_before*odt)
-        if (tend%prw_wbf(k) > 0._dp .and. qc_before > r1) then
-          qvten(k) = qvten(k) + tend%prw_wbf(k)
-          qcten(k) = qcten(k) - tend%prw_wbf(k)
-          tten(k) = tten(k) - lvap(k)*ocp(k)*tend%prw_wbf(k)
-          tend%pra_wbf(k) = (sqrt(max(0._wp, 1._wp - real(tend%prw_wbf(k), kind=wp)*dt/qc_before)) - 1._wp) * &
-            odt * qca1d(k)
-          qcfracten(k) = qcfracten(k) + tend%pra_wbf(k)
-        endif
         ! the liquid cloud fraction sinks are limited inside liquid_cloud_fraction by the cloud
         ! water at the start of the step; earlier tendencies may already have removed some or
         ! all of it, so scale the negative terms to the cloud water that remains
         cf_avail = max(0._wp, qc1d(k) + qcten(k)*dt)*odt
         cf_pos = max(0._dp, tend%prw_sgi(k)) + max(0._dp, tend%prw_slw(k)) + &
-          max(0._dp, tend%prw_sbl(k)) + max(0._dp, tend%prw_sge(k))
+          max(0._dp, tend%prw_sbl(k)) + max(0._dp, tend%prw_sge(k)) + tend%prw_las(k)
         cf_neg = min(0._dp, tend%prw_sgi(k)) + min(0._dp, tend%prw_slw(k)) + &
           min(0._dp, tend%prw_sbl(k)) + min(0._dp, tend%prw_sge(k))
         if (-cf_neg > cf_avail + cf_pos) then
@@ -851,14 +824,15 @@ module module_mp_tempo_main
           if (tend%prw_sbl(k) < 0._dp) tend%prw_sbl(k) = tend%prw_sbl(k)*cf_ratio
           if (tend%prw_sge(k) < 0._dp) tend%prw_sge(k) = tend%prw_sge(k)*cf_ratio
         endif
-        qvten(k) = qvten(k) - tend%prw_sgi(k) - tend%prw_slw(k) - tend%prw_sbl(k) - tend%prw_sge(k)
-        qcten(k) = qcten(k) + tend%prw_sgi(k) + tend%prw_slw(k) + tend%prw_sbl(k) + tend%prw_sge(k)
+        qvten(k) = qvten(k) - tend%prw_sgi(k) - tend%prw_slw(k) - tend%prw_sbl(k) - tend%prw_sge(k) - tend%prw_las(k)
+        qcten(k) = qcten(k) + tend%prw_sgi(k) + tend%prw_slw(k) + tend%prw_sbl(k) + tend%prw_sge(k) + tend%prw_las(k)
         ncten(k) = ncten(k) + tend%pnc_sgs(k)
         nwfaten(k) = nwfaten(k) - tend%pnc_sgs(k)
         ! cloud fraction condensation rates are mixing ratio tendencies [kg kg-1 s-1]
         tten(k) = tten(k) + lvap(k)*ocp(k) * &
-          (tend%prw_sge(k) + tend%prw_sgi(k) + tend%prw_slw(k) + tend%prw_sbl(k))
-        qcfracten(k) = qcfracten(k) + tend%pra_sgi(k) + tend%pra_slw(k) + tend%pra_sbl(k) + tend%pra_sge(k)
+          (tend%prw_sge(k) + tend%prw_sgi(k) + tend%prw_slw(k) + tend%prw_sbl(k) + tend%prw_las(k))
+        qcfracten(k) = qcfracten(k) + tend%pra_sgi(k) + tend%pra_slw(k) + tend%pra_sbl(k) + tend%pra_sge(k) + &
+          tend%pra_las(k)
      endif
       tten(k) = tten(k) + lsub*ocp(k)*tend%prw_ini(k)
 
@@ -1178,21 +1152,14 @@ module module_mp_tempo_main
 
       ! ice fraction from falling ice (PC2, Wilson et al. 2008, eq. 14 and Table II): the layer the
       ! ice falls from keeps its fraction (fall streaks); the layer below gains fraction where the
-      ! falling ice overhangs clear air, O = max(C_f(k+1) - C_f(k), 0) + f*w_shear*dz/v (f: share of
-      ! the layer's ice that fell in this step; O at most C_f(k+1)), as
+      ! falling ice overhangs clear air, O = max(C_f(k+1) - C_f(k), 0) + w_shear*dz/v, as
       ! dC_f(k) = min(O, 1 - C_f(k)) * min(v*dt/dz, 1), with v the fall speed of the ice above
       if (cf_on) then
         qia_start = qia1d
         do k = 1, nz-1
           if (l_qi(k+1) .and. vtri(k+1) > eps) then
-            ! the shear part (fall streaks sweeping new air) spreads the layer's ice only as far as
-            ! the ice falling in is a share of it: the share of the layer's ice after the step that
-            ! fell in from above (a trace falling into a layer with ice spreads it little)
-            ice_in = rho(k+1)*qi1d(k+1)*min(vtri(k+1)*dt, dz1d(k+1)) / (rho(k)*dz1d(k))
-            fs_weight = ice_in / max(ice_in + max(qi1d(k), 0._wp), r1)
-            ! the falling ice can overhang at most the area it occupies in the layer above
-            cf_overhang = min(max(qia_start(k+1) - qia_start(k), 0._wp) + &
-              fs_weight*fall_streak_shear*dz1d(k)/vtri(k+1), qia_start(k+1))
+            cf_overhang = max(qia_start(k+1) - qia_start(k), 0._wp) + &
+              fall_streak_shear*dz1d(k)/vtri(k+1)
             frac_inc = min(cf_overhang, 1._wp - qia_start(k)) * min(vtri(k+1)*dt/dz1d(k), 1._wp)
             qia1d(k) = qia1d(k) + frac_inc
             tend%pra_ifs(k) = frac_inc*odt
@@ -1206,18 +1173,25 @@ module module_mp_tempo_main
     substeps_sedi = 1
     if (any(l_qc)) then
       call cloud_fallspeed(rhof, w1d, l_qc, rc, nc, ilamc, dz1d, vtrc, vtnc, ktop_sedi)
-      ! rc and nc are in-cloud: the fraction makes the fluxes grid-mean (as for ice)
-      call sedimentation(xr=rc, vt=vtrc, dz1d=dz1d, rho=rho, qifrac1d=qca_opt, xten=qcten, limit=r1, &
-        steps=substeps_sedi, ktop_sedi=ktop_sedi, precip=tempo_main_diags%cloud_precip, dt=dt)
-      call sedimentation(xr=nc, vt=vtnc, dz1d=dz1d, rho=rho, xten=ncten, qifrac1d=qca_opt, limit=r2, &
-        steps=substeps_sedi, ktop_sedi=ktop_sedi, dt=dt)
-      ! fraction updated in place only (see ice above)
+      ! with cloud fraction, rc and nc are in-cloud and can be much larger than the grid mean,
+      ! so the droplets can fall more than a level per step: substeps as for rain and ice
       if (cf_on) then
+        do k = 1, ktop_sedi
+          if (vtrc(k) > eps) substeps_sedi = max(substeps_sedi, int(dt*vtrc(k)/dz1d(k) + 1._wp))
+        enddo
         frac_before = qca1d
-        call sedimentation(xr=qca1d, vt=vtrc, dz1d=dz1d, rho=rho, limit=cf_low, &
-          steps=substeps_sedi, ktop_sedi=ktop_sedi, dt=dt)
-        tend%pra_wsd = (qca1d - frac_before)*odt
       endif
+      do n = 1, substeps_sedi
+        ! rc and nc are in-cloud: the fraction makes the fluxes grid-mean (as for ice)
+        call sedimentation(xr=rc, vt=vtrc, dz1d=dz1d, rho=rho, qifrac1d=qca_opt, xten=qcten, limit=r1, &
+          steps=substeps_sedi, ktop_sedi=ktop_sedi, precip=tempo_main_diags%cloud_precip, dt=dt)
+        call sedimentation(xr=nc, vt=vtnc, dz1d=dz1d, rho=rho, xten=ncten, qifrac1d=qca_opt, limit=r2, &
+          steps=substeps_sedi, ktop_sedi=ktop_sedi, dt=dt)
+        ! fraction updated in place only (see ice above)
+        if (cf_on) call sedimentation(xr=qca1d, vt=vtrc, dz1d=dz1d, rho=rho, limit=cf_low, &
+          steps=substeps_sedi, ktop_sedi=ktop_sedi, dt=dt)
+      enddo
+      if (cf_on) tend%pra_wsd = (qca1d - frac_before)*odt
     endif 
 
     if (cf_on) then
@@ -3066,7 +3040,7 @@ module module_mp_tempo_main
 
 
   subroutine ice_cloud_fraction(dz1d, temp, cf_rhi, l_qi, rho, qv, qvsi, qi1d, l_qs, qs1d, ssati, ssatw, qifrac1d, &
-      qcfrac1d, qiten_bl1d, qiten, w1d, ocp, ascent_scale, ni1d, ni, ilami, diffu, t1_dep, tend, dt, odt)
+      qcfrac1d, l_qc, qiten_bl1d, qiten, w1d, ocp, ascent_scale, ni1d, ni, ilami, diffu, t1_dep, tend, dt, odt)
     use module_mp_tempo_params, only : rv, eps, lsub, demott_nuc_ssati, demott_nuc_tempc, ascent_min_qfz, c_cube, oig1, cig, ascent_w_max, ascent_new_ice_frac, &
       max_ni
 
@@ -3074,8 +3048,9 @@ module module_mp_tempo_main
     real(wp), dimension(:), intent(in) :: dz1d, temp, rho, qv, qvsi, ssati, ssatw, qi1d, qs1d, qifrac1d, &
       qcfrac1d, w1d, ocp, qiten_bl1d, qiten, cf_rhi, ascent_scale, ni1d, ni, diffu, t1_dep
     real(dp), dimension(:), intent(in) :: ilami
-    logical, dimension(:), intent(in) :: l_qi, l_qs
+    logical, dimension(:), intent(in) :: l_qi, l_qs, l_qc
     type(ty_tend), intent(inout) :: tend
+    real(wp) :: ice_only
     real(wp) :: orho, omega, dqsdti, al, bs, sd, qi_mean, qtot_mean, ls_cond, &
       term1, term2, gterm, qifrac_, qi_, ssati_total, w_tmp, dep_rate, frac_rate, dep_max, rhi_dep, &
       inv_tau, dep_old
@@ -3156,9 +3131,16 @@ module module_mp_tempo_main
                 term2 = (1._wp-qifrac_)**2 + qifrac_**2
                 gterm = 0.5_wp*term1/term2
                 
-                ! large-scale forcing
-                dep_rate = max(qifrac_*ls_cond, 0._wp)
-                frac_rate = max(gterm*ls_cond, 0._wp)
+                ! large-scale forcing. Minimum overlap of liquid and ice: they overlap only by
+                ! max(0, Cl + Ci - 1), and in the overlap the ascent's vapor goes to the liquid
+                ! (liquid_cloud_fraction), whose phase relaxation is much faster, so only the
+                ! ice outside the liquid grows here. Phased in with level thickness (dz_ramp):
+                ! none at 100 m and thinner, where all of the ice grows
+                ice_only = 1._wp
+                if (l_qc(k)) ice_only = 1._wp - dz_ramp(dz1d(k)) * &
+                  (1._wp - max(0._wp, qifrac_ - max(0._wp, qcfrac1d(k) + qifrac_ - 1._wp)) / qifrac_)
+                dep_rate = max(ice_only*qifrac_*ls_cond, 0._wp)
+                frac_rate = max(ice_only*gterm*ls_cond, 0._wp)
                 ! the gate above requires qv > rhi_dep*qvsi; within the step, deposition may
                 ! only bring vapor down to that threshold (otherwise, at long time steps, it can
                 ! remove more vapor than exists and the qv floor in the final update creates water).
@@ -3194,6 +3176,16 @@ module module_mp_tempo_main
     endif
     enddo 
   end subroutine ice_cloud_fraction
+
+
+  pure function dz_ramp(dz) result(f)
+    !! weight for level thickness: 0 at dz = 100 m and below, rising smoothly to 1 (0.73 at
+    !! 200 m, 0.93 at 300 m, 0.995 at 500 m). It is the shape of the assumed-ascent profile of
+    !! ice_cloud_fraction, made continuous at 100 m
+    real(wp), intent(in) :: dz
+    real(wp) :: f
+    f = max(0._wp, 1._wp - 10._wp**(-0.0056969_wp*(dz - 100._wp)))
+  end function dz_ramp
 
 
   subroutine init_cloud_fraction(cf_on, qc1d, l_pbl_cld, qca1d, qia1d, qcfrac1d, qifrac1d)
@@ -3236,11 +3228,14 @@ module module_mp_tempo_main
     !!   inside the boundary layer (hgt < hpbl):  cloud_fraction_rh_pbl_water
     !!   above it, over ocean:                    cloud_fraction_rh_pbl_water
     !!   above it, over land:                     cloud_fraction_rh, raised toward
-    !!     cloud_fraction_rh_pbl_water where the layer is stably stratified (little subgrid
-    !!     variability), by the same lapse-rate ramp as the assumed ascent (none at lapse rates of
-    !!     ascent_lapse_full and more, full at ascent_lapse_zero and less). The lapse rate is the
-    !!     larger of those to the level below and to the level above, so a level counts as stable
-    !!     only if it is stable on both sides (the top of a mixed layer under an inversion is not),
+    !!     cloud_fraction_rh_pbl_water where liquid cloud is hard to make, by the larger of
+    !!     - stability: the layer is stably stratified (little subgrid variability), by the same
+    !!       lapse-rate ramp as the assumed ascent (none at lapse rates of ascent_lapse_full and
+    !!       more, full at ascent_lapse_zero and less). The lapse rate is the larger of those to
+    !!       the level below and to the level above, so a level counts as stable only if it is
+    !!       stable on both sides (the top of a mixed layer under an inversion is not)
+    !!     - cold: below freezing, ice takes the vapor that liquid would need (none at 0 C, full
+    !!       at 253.15 K, where new liquid cloud stops)
     !!     and that raise is reduced in low-level resolved ascent (upslope flow over terrain,
     !!     low-level convergence): by w/ascent_w_max (none at rest, all of it at ascent_w_max and
     !!     faster), fading with height above the surface over terrain_rh_decay
@@ -3259,7 +3254,7 @@ module module_mp_tempo_main
     real(wp), dimension(:), intent(out) :: cf_rh, cf_rhi
     real(wp), dimension(:), intent(in), optional :: hpbl1d
     integer, intent(in), optional :: land1d
-    real(wp) :: hgt, hgt_pbl, lapse, stable, ascent
+    real(wp) :: hgt, hgt_pbl, lapse, stable, cold, ascent
     logical :: is_ocean
     integer :: k, nz
 
@@ -3291,10 +3286,12 @@ module module_mp_tempo_main
           stable = 1._wp - max(0._wp, min(1._wp, &
             (lapse - ascent_lapse_zero) / (ascent_lapse_full - ascent_lapse_zero)))
         endif
+        ! cold: 0 at 0 C and warmer, 1 at 253.15 K and colder
+        cold = max(0._wp, min(1._wp, (t0 - temp(k)) / (t0 - 253.15_wp)))
         ! low-level resolved ascent: 0 at rest, 1 at ascent_w_max and faster, fading with height
         ! above the surface
         ascent = max(0._wp, min(1._wp, w1d(k)/ascent_w_max)) * exp(-(hgt - 0.5_wp*dz1d(k))/terrain_rh_decay)
-        cf_rh(k) = cloud_fraction_rh + stable*(1._wp - ascent) &
+        cf_rh(k) = cloud_fraction_rh + max(stable, cold)*(1._wp - ascent) &
           * (cloud_fraction_rh_pbl_water - cloud_fraction_rh)
       endif
     enddo
@@ -3307,19 +3304,19 @@ module module_mp_tempo_main
 
   subroutine liquid_cloud_fraction(cf_rh, temp, pres, dz1d, l_qc, l_qr, rho, qv, qvs, qc1d, nc1d, qcfrac1d, &
       w1d, lvap, ocp, ssatw, thten_swrad1d, thten_lwrad1d, qvten_bl1d, qcten_bl1d, &
-      thten_bl1d, nwfa, qc_bl1d, qcfrac_bl1d, tend, dt, odt)
-    use module_mp_tempo_params, only : rv, eps, nt_c_min
+      thten_bl1d, nwfa, qc_bl1d, qcfrac_bl1d, ascent_scale, tend, dt, odt)
+    use module_mp_tempo_params, only : rv, eps, nt_c_min, cf_low, ascent_w_max, ascent_min_qfz
 
     real(wp), intent(in) :: dt, odt
     real(wp), dimension(:), intent(in) :: cf_rh
     real(wp), dimension(:), intent(in) :: temp, pres, rho, qv, qvs, qc1d, qcfrac1d, &
       w1d, lvap, ocp, ssatw, nwfa, thten_swrad1d, thten_lwrad1d, qvten_bl1d, qcten_bl1d, &
-      thten_bl1d, dz1d, qc_bl1d, qcfrac_bl1d
+      thten_bl1d, dz1d, qc_bl1d, qcfrac_bl1d, ascent_scale
     real(wp), dimension(:), intent(in), optional :: nc1d
     logical, dimension(:), intent(in) :: l_qc, l_qr
     type(ty_tend), intent(inout) :: tend
     real(wp) :: orho, omega, dqsdt, al, bs, sd, qc_mean, qtot_mean, ls_cond, &
-      term1, term2, gterm, theta_to_temp, xnc, qcfrac_
+      term1, term2, gterm, theta_to_temp, xnc, qcfrac_, cond_max, w_tmp
     integer :: k, nz
 
     nz = size(rho)
@@ -3335,12 +3332,12 @@ module module_mp_tempo_main
       qc_mean = al * (qtot_mean-qvs(k))
       ls_cond = -al * dqsdt * (omega*orho*ocp(k))
         
-      ! initialization of cloud water and cloud fraction
+      ! initialization of cloud water and cloud fraction (with or without rain)
       ! tendencies are grid-mean
-      if (.not. l_qc(k) .and. .not. l_qr(k)) then
+      if (.not. l_qc(k)) then
 
          if (ssatw(k) > (cf_rh(k)-1._wp) .and. ssatw(k) < 0._wp) then
-            if (temp(k) > 248.15_wp) then
+            if (temp(k) > 253.15) then            
                tend%pra_sgi(k) = tend%pra_sgi(k) + 0.5_dp/bs*(bs+qc_mean) * odt
                tend%prw_sgi(k) = tend%prw_sgi(k) + tend%pra_sgi(k)*0.5_dp*(bs+qc_mean) ! kg/kg/s
             endif
@@ -3374,12 +3371,42 @@ module module_mp_tempo_main
              tend%prw_slw(k) = -qcfrac_*al*dqsdT*thten_lwrad1d(k) * theta_to_temp       
           endif
           
+          ! large-scale growth of the existing liquid in the assumed ascent (PC2 homogeneous
+          ! forcing, Wilson et al. 2008): dqc = C*ls_cond, dC = G*ls_cond, ls_cond = al*(dqs/dT)*g*w/cp.
+          ! The ascent is as for the ice (ice_cloud_fraction): a minimum ascent of ascent_w_max times
+          ! dz_ramp (none for levels 100 m thick and thinner, phased in above), weaker in stable
+          ! layers (ascent_scale),
+          ! none for a trace of cloud water (in-cloud below ascent_min_qfz), and the resolved w where
+          ! larger (at all thicknesses). All of the liquid area grows: where liquid and ice overlap,
+          ! the ascent's vapor goes to the liquid (see ice_cloud_fraction for the ice).
+          ! A source only. Condensation may only bring the vapor down to cf_rh (after this step's
+          ! deposition in the assumed ascent); its latent heat raises qvs:
+          ! qv - dq = cf_rh*(qvs + dqsdt*lvap/cp*dq)
+          if (ssatw(k) > (cf_rh(k)-1._wp) .and. ssatw(k) < 0._wp) then
+            w_tmp = ascent_w_max * dz_ramp(dz1d(k)) * ascent_scale(k)
+            if (qc1d(k)/max(qcfrac_, cf_low) < ascent_min_qfz) w_tmp = 0._wp
+            w_tmp = max(w1d(k), w_tmp)
+            ls_cond = al * dqsdt * 9.8_wp * w_tmp * ocp(k)
+            tend%prw_las(k) = max(qcfrac_*ls_cond, 0._wp)
+            tend%pra_las(k) = max(gterm*ls_cond, 0._wp)
+            cond_max = max(0._wp, (qv(k) - cf_rh(k)*qvs(k))*odt - real(tend%prw_ini(k), kind=wp)) / &
+              (1._wp + cf_rh(k)*dqsdt*lvap(k)*ocp(k))
+            if (tend%prw_las(k) > cond_max) then
+              tend%pra_las(k) = tend%pra_las(k) * cond_max/tend%prw_las(k)
+              tend%prw_las(k) = cond_max
+            endif
+            tend%pra_las(k) = min(tend%pra_las(k), (1._wp - qcfrac_)*odt)
+          endif
+
           if ((tend%prw_slw(k)+tend%prw_sbl(k))*dt > r1) then
             xnc = max(qcfrac_*nt_c_min, activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)))
             if (present(nc1d)) then
               tend%pnc_sgs(k) = 0.5_wp*(xnc/rho(k)-nc1d(k) + abs(xnc/rho(k)-nc1d(k)))*odt
             endif 
           endif 
+
+          ! droplets for the new area of the assumed-ascent growth, at the in-cloud number
+          if (present(nc1d)) tend%pnc_sgs(k) = tend%pnc_sgs(k) + nc1d(k)/max(qcfrac_, cf_low)*tend%pra_las(k)
 
           ! erosion (Morcrette 2012)
           if (ssatw(k) > (cf_rh(k)-1._wp) .and. ssatw(k) < 0._wp) then
@@ -3407,6 +3434,8 @@ module module_mp_tempo_main
             tend%prw_sgi(k) = 0.
             tend%prw_slw(k) = 0.
             tend%pra_slw(k) = 0.
+            tend%prw_las(k) = 0.
+            tend%pra_las(k) = 0.
             if (present(nc1d)) tend%pnc_sgs(k) = -nc1d(k)*odt
           endif
 
@@ -3419,6 +3448,8 @@ module module_mp_tempo_main
             tend%prw_sgi(k) = 0.
             tend%prw_slw(k) = 0.
             tend%pra_slw(k) = 0.
+            tend%prw_las(k) = 0.
+            tend%pra_las(k) = 0.
             if (present(nc1d)) tend%pnc_sgs(k) = -nc1d(k)*odt
          endif
 
@@ -4146,7 +4177,7 @@ module module_mp_tempo_main
     logical, intent(in) :: cldfra !! prognostic cloud fraction on
     logical, dimension(:), intent(in) :: l_qi !! cloud ice present
     real(wp), dimension(:), intent(in) :: cf_rhi !! critical relative humidity for ice cloud fraction
-    real(wp) :: rate_max, tempc, xni, xnc, rime_autoconv_ratio, ssati_nuc, ssatw_nuc
+    real(wp) :: rate_max, tempc, xni, xnc, rime_autoconv_ratio, ssati_nuc, ssatw_nuc, new_ice_frac
     real(wp) :: w_pdf, rhi_hi, hom_frac, rhi_loc, ssatw_loc
     integer :: k, nz, idx_in, idx_r, idx_r1, idx_tc, idx_c, idx_n
 
@@ -4207,10 +4238,14 @@ module module_mp_tempo_main
         !>
         !> deposition nucleation from dust is from
         !> [DeMott et al. (2010)](https://doi.org/10.1073/pnas.0910818107)
-        ! the original thresholds, with the cloud fraction on or off: grid-mean ice
-        ! supersaturation 1 + demott_nuc_ssati, or water saturation below demott_nuc_tempc
-        ssati_nuc = demott_nuc_ssati
-        ssatw_nuc = eps
+        if (cldfra) then
+          ! cloud-fraction adjusted thresholds for deposition nucleation
+          ssati_nuc = demott_nuc_ssati - (1._wp-cloud_fraction_rhi)
+          ssatw_nuc = cloud_fraction_rh - 1._wp
+        else
+          ssati_nuc = demott_nuc_ssati
+          ssatw_nuc = eps
+        endif
         if ((ssati(k) >= ssati_nuc) .or. (ssatw(k) > ssatw_nuc .and. tempc < demott_nuc_tempc)) then
           if (present(nifa1d)) then
             xnc = demott_nucleation(tempc, rho(k), nifa(k))
@@ -4252,6 +4287,20 @@ module module_mp_tempo_main
             tend%pni_iha(k) = tend%pri_iha(k)/(xm0i*0.1_wp)
           endif
         endif 
+        ! with cloud fraction on, new ice in a grid box without ice only covers the fraction set
+        ! in ice_cloud_fraction (top-hat PDF above the nucleation threshold); nucleation gives a
+        ! number per volume, so the grid-mean number and mass are scaled by that fraction and the
+        ! in-cloud number equals the nucleated number
+        ! At or above the original thresholds (grid-mean RHi >= 1 + demott_nuc_ssati, or water
+        ! saturation below demott_nuc_tempc) the whole grid box nucleates, as with the cloud
+        ! fraction off
+        if (cldfra .and. .not. l_qi(k) .and. .not. (ssati(k) >= demott_nuc_ssati .or. &
+          (ssatw(k) > eps .and. tempc < demott_nuc_tempc))) then
+          new_ice_frac = max(cf_low, min((ssati(k) + 1._wp + (1._wp-cf_rhi(k)) - &
+            (1._wp + demott_nuc_ssati)) / (2._wp*(1._wp-cf_rhi(k))), 1._wp))
+          tend%pni_inu(k) = tend%pni_inu(k) * new_ice_frac
+          tend%pri_inu(k) = tend%pri_inu(k) * new_ice_frac
+        endif
         tend%pri_wfz(k) = tend%pri_wfz(k) * qcfrac1d(k)
         tend%pni_wfz(k) = tend%pni_wfz(k) * qcfrac1d(k)
       endif 
