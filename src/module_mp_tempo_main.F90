@@ -2,7 +2,7 @@ module module_mp_tempo_main
   !! main tempo microphysics code
   use module_mp_tempo_cfgs, only : ty_tempo_cfgs
   use module_mp_tempo_params, only : wp, sp, dp, &
-    min_qv, roverrv, rdry, r1, r2, nt_c_max, nt_c_min, t0, nrhg, rho_g, cloud_fraction_rh, cloud_fraction_rh_pbl_water, &
+    min_qv, roverrv, rdry, rv_gas => rv, r1, r2, nt_c_max, nt_c_min, t0, nrhg, rho_g, cloud_fraction_rh, cloud_fraction_rh_pbl_water, &
     meters3_to_liters, eps, aero_max, nwfa_default, nifa_default, cf_low, xm0i, lsub, cloud_fraction_rhi, &
     nt_c_l, nt_c_o, cf_ice_snow_start, rhi_subl_margin, rhi_ascent_margin, cf_rhi_min, cf_rhi_dz_slope, &
     ascent_lapse_zero, ascent_lapse_full, iwc_min_cloud, terrain_rh_decay, ascent_w_max
@@ -178,6 +178,8 @@ module module_mp_tempo_main
     real(wp) :: subl_loss, qi_grid_after !! ice sublimation fraction update
     real(wp) :: frac_cd, frac_nc !! fractions that scale the condensation mass and number rates (cloud fraction on)
     real(wp), dimension(kts:kte) :: cf_rh, cf_rhi
+    real(wp), dimension(kts:kte) :: cf_rh0 !! cf_rh before the lowering to the RH under PBL-scheme cloud
+    real(wp) :: vap_max
     real(wp), dimension(kts:kte) :: ssati_dep !! ice supersaturation seen by deposition (minimum overlap with liquid)
     real(wp) :: ov_frac, ssatw_ov, ssati_rest
     real(wp), dimension(kts:kte) :: ascent_scale !! strength of the assumed ascent from the local lapse rate (0 to 1)
@@ -420,7 +422,7 @@ module module_mp_tempo_main
     l_pbl_crh = l_pbl_liq
 
     ! critical RHs, set once for the time step from the state at its start
-    call set_critical_rh(dz1d, temp, pres, qv, w1d, l_pbl_crh, cf_rh, cf_rhi, hpbl1d, land1d)
+    call set_critical_rh(dz1d, temp, pres, qv, w1d, l_pbl_crh, cf_rh, cf_rhi, cf_rh0, hpbl1d, land1d)
 
     if (present(nwfa1d)) then
       if (local_first_step) then
@@ -798,7 +800,7 @@ module module_mp_tempo_main
     call liquid_cloud_fraction(cf_rh=cf_rh, temp=temp, pres=pres, dz1d=dz1d, l_qc=l_qc, l_qr=l_qr, rho=rho, qv=qv, &
       qvs=qvs, qc1d=qc1d, nc1d=nc1d, qcfrac1d=qca1d, w1d=w1d, lvap=lvap, ocp=ocp, &
       ssatw=ssatw, thten_swrad1d=thten_swrad1d, thten_lwrad1d=thten_lwrad1d, &
-      qvten_bl1d=qvten_bl1d, qcten_bl1d=qcten_bl1d, thten_bl1d=thten_bl1d, nwfa=nwfa, qc_bl1d=qc_bl1d, qcfrac_bl1d=qcfrac_bl1d, ascent_scale=ascent_scale, tend=tend, dt=dt, odt=odt)
+      qvten_bl1d=qvten_bl1d, qcten_bl1d=qcten_bl1d, thten_bl1d=thten_bl1d, nwfa=nwfa, qc_bl1d=qc_bl1d, qcfrac_bl1d=qcfrac_bl1d, ascent_scale=ascent_scale, cf_rh0=cf_rh0, tend=tend, dt=dt, odt=odt)
 
     do k = 1, nz
       ! where the PBL scheme has cloud, its cloud is the initiation (subgrid PBL cloud source,
@@ -889,6 +891,11 @@ module module_mp_tempo_main
         cf_tgt = min(qcfrac_bl1d(k), 1._wp)
         qc_tgt = max(qc_bl1d(k), (min(qcfrac_bl1d(k), 1._wp)**(1./0.78))/5.57/1000.)
       endif
+      ! the PBL-scheme cloud source and top-up may only bring the vapor down to cf_rh0 (cf_rh
+      ! without the lowering to the start-of-step RH); the latent heat raises qvs:
+      ! qv - dq = cf_rh0*(qvs + dqsdt*lvap/cp*dq)
+      vap_max = max(0._wp, qv1d(k) + qvten(k)*dt - cf_rh0(k)*qvs(k))*odt / &
+        (1._wp + cf_rh0(k)*lvap(k)*qvs(k)/(rv_gas*temp(k)**2)*lvap(k)*ocp(k))
       if (l_pbl_new(k) .and. .not. l_qc(k) .and. satw(k) < 1._wp) then
         ! new cloud area: the PBL scheme's fraction beyond TEMPO's (fraction
         ! so far plus this step's tendencies)
@@ -897,8 +904,7 @@ module module_mp_tempo_main
           ! the new area gets the PBL scheme's in-cloud water and activated droplets
           ! (no more than the PBL scheme's grid-mean water and the activated number in all)
           qc_now = max(0._wp, qc1d(k) + qcten(k)*dt)
-          tend%prw_sbl(k) = min(qc_tgt/cf_tgt*tend%pra_sbl(k), max(0._wp, qc_tgt - qc_now)*odt, &
-            0.5_wp*max(0._wp, qv(k) + qvten(k)*dt)*odt)
+          tend%prw_sbl(k) = min(qc_tgt/cf_tgt*tend%pra_sbl(k), max(0._wp, qc_tgt - qc_now)*odt, vap_max)
           sgs_nc = max(max(qcfrac_bl1d(k), 0.1)*nt_c_min, activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)))
           if (present(nc1d)) tend%pnc_sbl(k) = min(sgs_nc/rho(k)*tend%pra_sbl(k)/cf_tgt, &
             max(0._wp, sgs_nc/rho(k) - (nc1d(k) + ncten(k)*dt))*odt)
@@ -916,7 +922,7 @@ module module_mp_tempo_main
         ! water is topped up toward the PBL scheme's grid-mean cloud water (from vapor, with
         ! activated droplets) and the fraction toward the PBL scheme's, with or without rain
         qc_now = max(0._wp, qc1d(k) + qcten(k)*dt)
-        tend%prw_sbl(k) = min(max(0._wp, qc_tgt - qc_now)*odt, 0.5_wp*max(0._wp, qv(k) + qvten(k)*dt)*odt)
+        tend%prw_sbl(k) = min(max(0._wp, qc_tgt - qc_now)*odt, vap_max)
         tend%pra_sbl(k) = max(0._wp, cf_tgt - (qca1d(k) + qcfracten(k)*dt))*odt
         if (tend%prw_sbl(k) > 0._dp) then
           ! droplets up to the activated number over the PBL scheme's fraction (grid mean)
@@ -1187,10 +1193,15 @@ module module_mp_tempo_main
           steps=substeps_sedi, ktop_sedi=ktop_sedi, precip=tempo_main_diags%cloud_precip, dt=dt)
         call sedimentation(xr=nc, vt=vtnc, dz1d=dz1d, rho=rho, xten=ncten, qifrac1d=qca_opt, limit=r2, &
           steps=substeps_sedi, ktop_sedi=ktop_sedi, dt=dt)
-        ! fraction updated in place only (see ice above)
-        if (cf_on) call sedimentation(xr=qca1d, vt=vtrc, dz1d=dz1d, rho=rho, limit=cf_low, &
-          steps=substeps_sedi, ktop_sedi=ktop_sedi, dt=dt)
       enddo
+      ! fraction updated in place only (see ice above), after the mass and number, which use the
+      ! fraction at the start of the sedimentation
+      if (cf_on) then
+        do n = 1, substeps_sedi
+          call sedimentation(xr=qca1d, vt=vtrc, dz1d=dz1d, rho=rho, limit=cf_low, &
+            steps=substeps_sedi, ktop_sedi=ktop_sedi, dt=dt)
+        enddo
+      endif
       if (cf_on) tend%pra_wsd = (qca1d - frac_before)*odt
     endif 
 
@@ -2382,7 +2393,7 @@ module module_mp_tempo_main
   subroutine sedimentation(xr, vt, dz1d, rho, xten, limit, steps, ktop_sedi, qifrac1d, precip, dt)
     !! computes sedimentation fluxes, adds fluxes to tendencies, and updates hydrometeor
     !! mass (and number and volume)
-    use module_mp_tempo_params, only : low_limit_mass_for_precip
+    use module_mp_tempo_params, only : low_limit_mass_for_precip, cf_low
 
     real(wp), intent(in) :: dt
     integer, intent(in) :: steps
@@ -2411,13 +2422,24 @@ module module_mp_tempo_main
     odz = 1._wp/dz1d(k)
     orho = 1._wp/rho(k)
     if (present(xten)) xten(k) = xten(k) - sed_r(k)*odz*(1._wp/real(steps, kind=wp))*orho
-    xr(k) = max(limit, xr(k) - sed_r(k)*odz*dt*(1._wp/real(steps, kind=wp)))
+    ! with a fraction, xr is in-cloud and the fluxes are grid-mean: the in-cloud change is the
+    ! grid-mean change over the fraction (otherwise later substeps remove too much)
+    if (present(qifrac1d)) then
+      xr(k) = max(limit, xr(k) - sed_r(k)*odz*dt*(1._wp/real(steps, kind=wp)) / max(qifrac1d(k), cf_low))
+    else
+      xr(k) = max(limit, xr(k) - sed_r(k)*odz*dt*(1._wp/real(steps, kind=wp)))
+    endif
 
     do k = ktop, 1, -1
       odz = 1._wp/dz1d(k)
       orho = 1._wp/rho(k)
       if (present(xten)) xten(k) = xten(k) + (sed_r(k+1)-sed_r(k))*odz*(1._wp/real(steps, kind=wp))*orho
-      xr(k) = max(limit, xr(k) + (sed_r(k+1)-sed_r(k))*odz*dt*(1._wp/real(steps, kind=wp)))
+      if (present(qifrac1d)) then
+        xr(k) = max(limit, xr(k) + (sed_r(k+1)-sed_r(k))*odz*dt*(1._wp/real(steps, kind=wp)) &
+          / max(qifrac1d(k), cf_low))
+      else
+        xr(k) = max(limit, xr(k) + (sed_r(k+1)-sed_r(k))*odz*dt*(1._wp/real(steps, kind=wp)))
+      endif
     enddo
 
     if (present(precip)) then 
@@ -3137,7 +3159,7 @@ module module_mp_tempo_main
                 ! ice outside the liquid grows here. Phased in with level thickness (dz_ramp):
                 ! none at 100 m and thinner, where all of the ice grows
                 ice_only = 1._wp
-                if (l_qc(k)) ice_only = 1._wp - dz_ramp(dz1d(k)) * &
+                if (l_qc(k) .and. qifrac_ > 0._wp) ice_only = 1._wp - dz_ramp(dz1d(k)) * &
                   (1._wp - max(0._wp, qifrac_ - max(0._wp, qcfrac1d(k) + qifrac_ - 1._wp)) / qifrac_)
                 dep_rate = max(ice_only*qifrac_*ls_cond, 0._wp)
                 frac_rate = max(ice_only*gterm*ls_cond, 0._wp)
@@ -3221,7 +3243,7 @@ module module_mp_tempo_main
   end subroutine init_cloud_fraction
 
 
-  subroutine set_critical_rh(dz1d, temp, pres, qv, w1d, l_pbl_cld, cf_rh, cf_rhi, hpbl1d, land1d)
+  subroutine set_critical_rh(dz1d, temp, pres, qv, w1d, l_pbl_cld, cf_rh, cf_rhi, cf_rh0, hpbl1d, land1d)
     !! critical relative humidities for the liquid (cf_rh) and ice (cf_rhi) cloud fractions
     !!
     !! liquid, by level (hgt is the height of the top of the level above the surface):
@@ -3252,6 +3274,7 @@ module module_mp_tempo_main
     real(wp), dimension(:), intent(in) :: dz1d, temp, pres, qv, w1d
     logical, dimension(:), intent(in) :: l_pbl_cld
     real(wp), dimension(:), intent(out) :: cf_rh, cf_rhi
+    real(wp), dimension(:), intent(out) :: cf_rh0 !! cf_rh without the lowering to the RH at the start of the step
     real(wp), dimension(:), intent(in), optional :: hpbl1d
     integer, intent(in), optional :: land1d
     real(wp) :: hgt, hgt_pbl, lapse, stable, cold, ascent
@@ -3297,6 +3320,12 @@ module module_mp_tempo_main
     enddo
 
     do k = 1, nz
+      ! cf_rh0: the critical RH without the lowering to just below the RH at the start of the step
+      ! (at most cloud_fraction_rh under PBL-scheme cloud). It limits the vapor the PBL-scheme cloud
+      ! source and top-up and the liquid assumed ascent may take, so that they do not dry the air
+      ! below it (cf_rh itself can fall to the RH of very dry air, or below zero)
+      cf_rh0(k) = cf_rh(k)
+      if (l_pbl_cld(k)) cf_rh0(k) = min(cf_rh(k), cloud_fraction_rh)
       if (l_pbl_cld(k)) cf_rh(k) = min(cf_rh(k), cloud_fraction_rh, qv(k)/calc_rslf(pres(k), temp(k)) - 0.01_wp)
     enddo
   end subroutine set_critical_rh
@@ -3304,14 +3333,14 @@ module module_mp_tempo_main
 
   subroutine liquid_cloud_fraction(cf_rh, temp, pres, dz1d, l_qc, l_qr, rho, qv, qvs, qc1d, nc1d, qcfrac1d, &
       w1d, lvap, ocp, ssatw, thten_swrad1d, thten_lwrad1d, qvten_bl1d, qcten_bl1d, &
-      thten_bl1d, nwfa, qc_bl1d, qcfrac_bl1d, ascent_scale, tend, dt, odt)
+      thten_bl1d, nwfa, qc_bl1d, qcfrac_bl1d, ascent_scale, cf_rh0, tend, dt, odt)
     use module_mp_tempo_params, only : rv, eps, nt_c_min, cf_low, ascent_w_max, ascent_min_qfz
 
     real(wp), intent(in) :: dt, odt
     real(wp), dimension(:), intent(in) :: cf_rh
     real(wp), dimension(:), intent(in) :: temp, pres, rho, qv, qvs, qc1d, qcfrac1d, &
       w1d, lvap, ocp, ssatw, nwfa, thten_swrad1d, thten_lwrad1d, qvten_bl1d, qcten_bl1d, &
-      thten_bl1d, dz1d, qc_bl1d, qcfrac_bl1d, ascent_scale
+      thten_bl1d, dz1d, qc_bl1d, qcfrac_bl1d, ascent_scale, cf_rh0
     real(wp), dimension(:), intent(in), optional :: nc1d
     logical, dimension(:), intent(in) :: l_qc, l_qr
     type(ty_tend), intent(inout) :: tend
@@ -3379,9 +3408,9 @@ module module_mp_tempo_main
           ! none for a trace of cloud water (in-cloud below ascent_min_qfz), and the resolved w where
           ! larger (at all thicknesses). All of the liquid area grows: where liquid and ice overlap,
           ! the ascent's vapor goes to the liquid (see ice_cloud_fraction for the ice).
-          ! A source only. Condensation may only bring the vapor down to cf_rh (after this step's
-          ! deposition in the assumed ascent); its latent heat raises qvs:
-          ! qv - dq = cf_rh*(qvs + dqsdt*lvap/cp*dq)
+          ! A source only. Condensation may only bring the vapor down to cf_rh0 (cf_rh without the
+          ! lowering under PBL-scheme cloud; after this step's deposition in the assumed ascent);
+          ! its latent heat raises qvs: qv - dq = cf_rh0*(qvs + dqsdt*lvap/cp*dq)
           if (ssatw(k) > (cf_rh(k)-1._wp) .and. ssatw(k) < 0._wp) then
             w_tmp = ascent_w_max * dz_ramp(dz1d(k)) * ascent_scale(k)
             if (qc1d(k)/max(qcfrac_, cf_low) < ascent_min_qfz) w_tmp = 0._wp
@@ -3389,8 +3418,8 @@ module module_mp_tempo_main
             ls_cond = al * dqsdt * 9.8_wp * w_tmp * ocp(k)
             tend%prw_las(k) = max(qcfrac_*ls_cond, 0._wp)
             tend%pra_las(k) = max(gterm*ls_cond, 0._wp)
-            cond_max = max(0._wp, (qv(k) - cf_rh(k)*qvs(k))*odt - real(tend%prw_ini(k), kind=wp)) / &
-              (1._wp + cf_rh(k)*dqsdt*lvap(k)*ocp(k))
+            cond_max = max(0._wp, (qv(k) - cf_rh0(k)*qvs(k))*odt - real(tend%prw_ini(k), kind=wp)) / &
+              (1._wp + cf_rh0(k)*dqsdt*lvap(k)*ocp(k))
             if (tend%prw_las(k) > cond_max) then
               tend%pra_las(k) = tend%pra_las(k) * cond_max/tend%prw_las(k)
               tend%prw_las(k) = cond_max
