@@ -182,7 +182,7 @@ module module_mp_tempo_main
     logical, dimension(kts:kte) :: l_mixed !! liquid and ice (or snow) at the start of the step
     real(wp), dimension(kts:kte) :: cf_rh_base !! cf_rh before the mixed-phase cap
     real(wp), dimension(kts:kte) :: cf_rh0 !! cf_rh before the lowering to the RH under PBL-scheme cloud
-    real(wp) :: vap_max
+    real(wp) :: vap_max, rh_lim
     real(wp), dimension(kts:kte) :: ssati_dep !! ice supersaturation seen by deposition (minimum overlap with liquid)
     real(wp) :: ov_frac, ssatw_ov, ssati_rest
     real(wp), dimension(kts:kte) :: ascent_scale !! strength of the assumed ascent from the local lapse rate (0 to 1)
@@ -938,11 +938,17 @@ module module_mp_tempo_main
         cf_tgt = min(qcfrac_bl1d(k), 1._wp)
         qc_tgt = max(qc_bl1d(k), (min(qcfrac_bl1d(k), 1._wp)**(1./0.78))/5.57/1000.)
       endif
-      ! the PBL-scheme cloud source and top-up may only bring the vapor down to cf_rh0 (cf_rh
-      ! without the lowering to the start-of-step RH); the latent heat raises qvs:
-      ! qv - dq = cf_rh0*(qvs + dqsdt*lvap/cp*dq)
-      vap_max = max(0._wp, qv1d(k) + qvten(k)*dt - cf_rh0(k)*qvs(k))*odt / &
-        (1._wp + cf_rh0(k)*lvap(k)*qvs(k)/(rv_gas*temp(k)**2)*lvap(k)*ocp(k))
+      ! the PBL-scheme cloud source and top-up may only bring the vapor down to cf_rh (at
+      ! PBL-scheme cloud: at most cloud_fraction_rh and just below the start-of-step RH, so
+      ! PBL-scheme cloud in air drier than cloud_fraction_rh is still added; the amount is
+      ! capped by the PBL scheme's water). Where there is ice or snow, never below ice
+      ! saturation (qvsi/qvs): otherwise, as the ice takes up the liquid every step, the source
+      ! would refill it from the vapor until the air is dry. Never below zero (cf_rh is negative
+      ! in very dry air). The latent heat raises qvs: qv - dq = rh_lim*(qvs + dqsdt*lvap/cp*dq)
+      rh_lim = max(0._wp, cf_rh(k))
+      if (temp(k) < t0 .and. (qi1d(k) + qs1d(k))*rho(k) > r1) rh_lim = max(rh_lim, qvsi(k)/qvs(k))
+      vap_max = max(0._wp, qv1d(k) + qvten(k)*dt - rh_lim*qvs(k))*odt / &
+        (1._wp + rh_lim*lvap(k)*qvs(k)/(rv_gas*temp(k)**2)*lvap(k)*ocp(k))
       if (l_pbl_new(k) .and. .not. l_qc(k) .and. satw(k) < 1._wp) then
         ! new cloud area: the PBL scheme's fraction beyond TEMPO's (fraction
         ! so far plus this step's tendencies)
@@ -3369,9 +3375,10 @@ module module_mp_tempo_main
 
     do k = 1, nz
       ! cf_rh0: the critical RH without the lowering to just below the RH at the start of the step
-      ! (at most cloud_fraction_rh under PBL-scheme cloud). It limits the vapor the PBL-scheme cloud
-      ! source and top-up and the liquid assumed ascent may take, so that they do not dry the air
-      ! below it (cf_rh itself can fall to the RH of very dry air, or below zero)
+      ! (at most cloud_fraction_rh under PBL-scheme cloud). It limits the vapor the liquid assumed
+      ! ascent may take, so that it does not dry the air below it (cf_rh itself can fall to the RH
+      ! of very dry air, or below zero). The PBL-scheme cloud source and top-up use cf_rh instead
+      ! (floored at zero), so that PBL-scheme cloud in air drier than cloud_fraction_rh is added
       cf_rh0(k) = cf_rh(k)
       if (l_pbl_cld(k)) cf_rh0(k) = min(cf_rh(k), cloud_fraction_rh)
       if (l_pbl_cld(k)) cf_rh(k) = min(cf_rh(k), cloud_fraction_rh, qv(k)/calc_rslf(pres(k), temp(k)) - 0.01_wp)
