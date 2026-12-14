@@ -857,7 +857,10 @@ module module_mp_tempo_main
         tend%prw_sgi(k) = 0._dp
         tend%pnc_sgs(k) = 0._dp
       endif
-      if (satw(k) > cf_rh(k) .and. satw(k) < 1.) then
+      ! PC2 tendencies apply in the window cf_rh < RHw < 1; condensation (prw_sgi > 0) also
+      ! below it, which is the liquid in ice cloud above the Korolev-Mazin threshold ascent
+      ! (liquid_cloud_fraction; PC2 initiation only condenses in the window)
+      if (satw(k) < 1. .and. (satw(k) > cf_rh(k) .or. tend%prw_sgi(k) > 0._dp)) then
         ! the liquid cloud fraction sinks are limited inside liquid_cloud_fraction by the cloud
         ! water at the start of the step; earlier tendencies may already have removed some or
         ! all of it, so scale the negative terms to the cloud water that remains
