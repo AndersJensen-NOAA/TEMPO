@@ -962,7 +962,8 @@ module module_mp_tempo_main
           ! in-cloud number over the PBL scheme's fraction, as a grid mean)
           qc_now = max(0._wp, qc1d(k) + qcten(k)*dt)
           tend%prw_sbl(k) = min(qc_tgt/cf_tgt*tend%pra_sbl(k), max(0._wp, qc_tgt - qc_now)*odt, vap_max)
-          sgs_nc = max(nt_c_min, activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)))
+          sgs_nc = max(nt_c_min, activate_cloud_number(temp(k), &
+            w_act_subgrid(w1d(k), dz1d(k), ascent_scale(k), cf_tgt), nwfa(k)))
           if (present(nc1d)) tend%pnc_sbl(k) = max(0._wp, sgs_nc/rho(k)*cf_tgt - &
             (nc1d(k) + ncten(k)*dt))*odt
           qcten(k) = qcten(k) + tend%prw_sbl(k)
@@ -983,7 +984,8 @@ module module_mp_tempo_main
         tend%pra_sbl(k) = max(0._wp, cf_tgt - (qca1d(k) + qcfracten(k)*dt))*odt
         if (tend%prw_sbl(k) > 0._dp) then
           ! droplets up to the activated number over the PBL scheme's fraction (grid mean)
-          sgs_nc = max(nt_c_min, activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)))
+          sgs_nc = max(nt_c_min, activate_cloud_number(temp(k), &
+            w_act_subgrid(w1d(k), dz1d(k), ascent_scale(k), cf_tgt), nwfa(k)))
           if (present(nc1d)) tend%pnc_sbl(k) = max(0._wp, sgs_nc/rho(k)*cf_tgt - &
             (nc1d(k) + ncten(k)*dt))*odt
         endif
@@ -3284,6 +3286,18 @@ module module_mp_tempo_main
   end function dz_ramp
 
 
+  pure function w_act_subgrid(w1d, dz, ascent_scale, cf) result(w_act)
+    !! updraft speed for droplet activation in subgrid (partial) liquid cloud: the ascent (the
+    !! resolved w or the assumed ascent, whichever is larger) is concentrated in the cloudy part
+    !! of the grid box, so the in-cloud updraft is the ascent divided by the liquid fraction cf.
+    !! At least 0.1 m/s (as for activation in subgrid cloud before)
+    use module_mp_tempo_params, only : cf_low, ascent_w_max
+    real(wp), intent(in) :: w1d, dz, ascent_scale, cf
+    real(wp) :: w_act
+    w_act = max(0.1_wp, max(w1d, ascent_w_max*dz_ramp(dz)*ascent_scale) / max(cf, cf_low))
+  end function w_act_subgrid
+
+
   subroutine init_cloud_fraction(cf_on, qc1d, l_pbl_cld, qca1d, qia1d, qcfrac1d, qifrac1d)
     !! local liquid (qca1d) and ice (qia1d) cloud fractions at the start of the step
     !!
@@ -3448,7 +3462,9 @@ module module_mp_tempo_main
             endif
           if (tend%prw_sgi(k)*dt*rho(k) > r1) then
             ! grid-mean droplets: the new area times the activated (in-cloud) number
-            xnc = tend%pra_sgi(k)*dt*max(nt_c_min, activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)))
+            ! (activated at the in-cloud updraft of the new fraction)
+            xnc = tend%pra_sgi(k)*dt*max(nt_c_min, activate_cloud_number(temp(k), &
+              w_act_subgrid(w1d(k), dz1d(k), ascent_scale(k), qcfrac1d(k) + tend%pra_sgi(k)*dt), nwfa(k)))
             if (present(nc1d)) then
               tend%pnc_sgs(k) = 0.5_wp*(xnc/rho(k)-nc1d(k) + abs(xnc/rho(k)-nc1d(k)))*odt
             endif 
@@ -3481,7 +3497,9 @@ module module_mp_tempo_main
             endif
             if (tend%prw_sgi(k)*dt*rho(k) > r1) then
               ! grid-mean droplets: the new area times the activated (in-cloud) number
-            xnc = tend%pra_sgi(k)*dt*max(nt_c_min, activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)))
+            ! (activated at the in-cloud updraft of the new fraction)
+            xnc = tend%pra_sgi(k)*dt*max(nt_c_min, activate_cloud_number(temp(k), &
+              w_act_subgrid(w1d(k), dz1d(k), ascent_scale(k), qcfrac1d(k) + tend%pra_sgi(k)*dt), nwfa(k)))
               if (present(nc1d)) then
                 tend%pnc_sgs(k) = 0.5_wp*(xnc/rho(k)-nc1d(k) + abs(xnc/rho(k)-nc1d(k)))*odt
               endif
@@ -3528,16 +3546,19 @@ module module_mp_tempo_main
             tend%pra_las(k) = min(tend%pra_las(k), (1._wp - qcfrac_)*odt)
           endif
 
-          if ((tend%prw_slw(k)+tend%prw_sbl(k))*dt > r1) then
-            ! grid-mean droplets: the liquid fraction times the activated (in-cloud) number
-            xnc = qcfrac_*max(nt_c_min, activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)))
-            if (present(nc1d)) then
-              tend%pnc_sgs(k) = 0.5_wp*(xnc/rho(k)-nc1d(k) + abs(xnc/rho(k)-nc1d(k)))*odt
-            endif 
-          endif 
-
-          ! droplets for the new area of the assumed-ascent growth, at the in-cloud number
-          if (present(nc1d)) tend%pnc_sgs(k) = tend%pnc_sgs(k) + nc1d(k)/max(qcfrac_, cf_low)*tend%pra_las(k)
+          ! droplets where the liquid grows (radiative cooling, PBL-scheme cloud, the assumed
+          ! ascent, in which air entering the cloud activates): the liquid fraction after the
+          ! growth gets at least the activated in-cloud number (grid mean: fraction times the
+          ! number activated at the in-cloud updraft). The new area of the assumed-ascent growth
+          ! gets at least the existing in-cloud number
+          if (present(nc1d)) then
+            if ((max(0._dp, tend%prw_slw(k)) + max(0._dp, tend%prw_sbl(k)) + tend%prw_las(k))*dt > r1) then
+              xnc = (qcfrac_ + tend%pra_las(k)*dt)*max(nt_c_min, activate_cloud_number(temp(k), &
+                w_act_subgrid(w1d(k), dz1d(k), ascent_scale(k), qcfrac_), nwfa(k)))
+              tend%pnc_sgs(k) = max(0._wp, xnc/rho(k) - nc1d(k))*odt
+            endif
+            tend%pnc_sgs(k) = max(real(tend%pnc_sgs(k), kind=wp), nc1d(k)/max(qcfrac_, cf_low)*tend%pra_las(k))
+          endif
 
           ! erosion (Morcrette 2012)
           if (ssatw(k) > (cf_rh(k)-1._wp) .and. ssatw(k) < 0._wp) then
