@@ -3824,7 +3824,9 @@ module module_mp_tempo_main
           tend%prr_wau(k) = zeta/tau
           tend%prr_wau(k) = min(real(rc(k)*odt, kind=dp), &
                tend%prr_wau(k))
-          tend%pnr_wau(k) = tend%prr_wau(k) / (qcfrac1d(k)*am_r*nu_c*autocon_nr_factor*d0r*d0r*d0r)
+          ! new rain drops per in-cloud autoconverted mass (as without cloud fraction); the
+          ! grid-mean rate is scaled by the liquid fraction below, like the mass
+          tend%pnr_wau(k) = tend%prr_wau(k) / (am_r*nu_c*autocon_nr_factor*d0r*d0r*d0r)
           tend%pnc_wau(k) = min(real(nc(k)*odt, kind=dp), &
             tend%prr_wau(k) / (am_r*mvd_c(k)*mvd_c(k)*mvd_c(k)))
           
