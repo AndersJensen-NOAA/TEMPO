@@ -5,7 +5,7 @@ module module_mp_tempo_main
     min_qv, roverrv, rdry, rv_gas => rv, r1, r2, nt_c_max, nt_c_min, t0, nrhg, rho_g, cloud_fraction_rh, cloud_fraction_rh_pbl_water, &
     meters3_to_liters, eps, aero_max, nwfa_default, nifa_default, cf_low, xm0i, lsub, cloud_fraction_rhi, &
     nt_c_l, nt_c_o, cf_ice_snow_start, rhi_subl_margin, rhi_ascent_margin, cf_rhi_min, cf_rhi_dz_slope, &
-    ascent_lapse_zero, ascent_lapse_full, iwc_min_cloud, terrain_rh_decay, ascent_w_max
+    ascent_lapse_zero, ascent_lapse_full, iwc_min_cloud, ascent_w_max
   use module_mp_tempo_utils, only : get_nuc, get_constant_cloud_number, snow_moments, calc_rslf, calc_rsif
   use module_mp_tempo_diags, only : reflectivity_10cm, effective_radius, max_hail_diam, &
     freezing_rain
@@ -184,6 +184,7 @@ module module_mp_tempo_main
     real(wp) :: ov_frac, ssatw_ov, ssati_rest
     real(wp), dimension(kts:kte) :: ascent_scale !! strength of the assumed ascent from the local lapse rate (0 to 1)
     real(wp) :: lapse, dz_lapse
+    real(wp) :: lapse_zero
     real(wp), dimension(kts:kte) :: t1_dep, zero_ssati !! thermodynamic factor of ice deposition at ice saturation
     integer :: k_lo, k_hi
     real(wp), dimension(kts:kte) :: hail_fraction
@@ -423,6 +424,38 @@ module module_mp_tempo_main
 
     ! critical RHs, set once for the time step from the state at its start
     call set_critical_rh(dz1d, temp, pres, qv, w1d, l_pbl_crh, cf_rh, cf_rhi, cf_rh0, hpbl1d, land1d)
+
+    ! the assumed ascent stands for unresolved vertical motion, which static stability suppresses
+    ! and deeper levels hide more of: it has full strength where the lapse rate (centered over the
+    ! neighboring levels) is at least ascent_lapse_full and decreases linearly to none at a lapse
+    ! rate that falls with level thickness, from ascent_lapse_zero for levels 100 m thick and
+    ! thinner to 0 (isothermal) for thick levels (dz_ramp). So stable but thick levels keep some
+    ! ascent, and isothermal layers and inversions (the stratosphere) have none. Set once for the
+    ! time step from the state at its start, like the critical RHs. Where it is zero there is no
+    ! subgrid liquid cloud: no PC2 initiation (liquid_cloud_fraction), and no PC2 window (cf_rh = 1:
+    ! grid-mean condensation and evaporation as with the cloud fraction off), except where the
+    ! PBL scheme has cloud
+    ascent_scale = 1._wp
+    if (cf_on) then
+    do k = 1, nz
+      k_lo = max(k-1, 1)
+      k_hi = min(k+1, nz)
+      ascent_scale(k) = 1._wp
+      if (k_hi > k_lo) then
+        dz_lapse = sum(dz1d(k_lo:k_hi)) - 0.5_wp*(dz1d(k_lo) + dz1d(k_hi))
+        lapse = (temp(k_lo) - temp(k_hi)) / dz_lapse
+        lapse_zero = ascent_lapse_zero * (1._wp - dz_ramp(dz1d(k)))
+        ascent_scale(k) = max(0._wp, min(1._wp, &
+          (lapse - lapse_zero) / (ascent_lapse_full - lapse_zero)))
+      endif
+    enddo
+
+    where (ascent_scale <= 0._wp .and. .not. l_pbl_crh)
+      cf_rh = 1._wp
+      cf_rh0 = 1._wp
+    endwhere
+    endif
+
 
     if (present(nwfa1d)) then
       if (local_first_step) then
@@ -775,22 +808,6 @@ module module_mp_tempo_main
 
    ! cloud fraction
    if (cf_on) then
-    ! the assumed ascent stands for unresolved vertical motion, which static stability suppresses:
-    ! it has full strength where the lapse rate (centered over the neighboring levels) is at least
-    ! ascent_lapse_full, decreases linearly to none at ascent_lapse_zero, and is off in more stable
-    ! layers (lower stratosphere, inversions)
-    do k = 1, nz
-      k_lo = max(k-1, 1)
-      k_hi = min(k+1, nz)
-      ascent_scale(k) = 1._wp
-      if (k_hi > k_lo) then
-        dz_lapse = sum(dz1d(k_lo:k_hi)) - 0.5_wp*(dz1d(k_lo) + dz1d(k_hi))
-        lapse = (temp(k_lo) - temp(k_hi)) / dz_lapse
-        ascent_scale(k) = max(0._wp, min(1._wp, &
-          (lapse - ascent_lapse_zero) / (ascent_lapse_full - ascent_lapse_zero)))
-      endif
-    enddo
-
     zero_ssati = 0._wp
     call get_t1_subl(rho, temp, qvsi, tcond, diffu, zero_ssati, t1_dep)
 
@@ -3247,20 +3264,15 @@ module module_mp_tempo_main
     !! critical relative humidities for the liquid (cf_rh) and ice (cf_rhi) cloud fractions
     !!
     !! liquid, by level (hgt is the height of the top of the level above the surface):
-    !!   inside the boundary layer (hgt < hpbl):  cloud_fraction_rh_pbl_water
-    !!   above it, over ocean:                    cloud_fraction_rh_pbl_water
-    !!   above it, over land:                     cloud_fraction_rh, raised toward
-    !!     cloud_fraction_rh_pbl_water where liquid cloud is hard to make, by the larger of
-    !!     - stability: the layer is stably stratified (little subgrid variability), by the same
-    !!       lapse-rate ramp as the assumed ascent (none at lapse rates of ascent_lapse_full and
-    !!       more, full at ascent_lapse_zero and less). The lapse rate is the larger of those to
-    !!       the level below and to the level above, so a level counts as stable only if it is
-    !!       stable on both sides (the top of a mixed layer under an inversion is not)
-    !!     - cold: below freezing, ice takes the vapor that liquid would need (none at 0 C, full
-    !!       at 253.15 K, where new liquid cloud stops)
-    !!     and that raise is reduced in low-level resolved ascent (upslope flow over terrain,
-    !!     low-level convergence): by w/ascent_w_max (none at rest, all of it at ascent_w_max and
-    !!     faster), fading with height above the surface over terrain_rh_decay
+    !!   over ocean:                              cloud_fraction_rh_pbl_water
+    !!   inside the boundary layer (hgt < hpbl), over land: cloud_fraction_rh_pbl_water,
+    !!     lowered toward cloud_fraction_rh in resolved ascent (upslope flow over terrain,
+    !!     low-level convergence) by w/ascent_w_max (none at rest, all at ascent_w_max and faster)
+    !!   above it, over land:                     cloud_fraction_rh
+    !!     (no raise for stability or cold: the assumed ascent is scaled by stability
+    !!     (ascent_scale), ice competes for the vapor through deposition with minimum overlap,
+    !!     and the stratosphere is kept free of liquid by temperature: no PC2 initiation below
+    !!     253.15 K, and homogeneous freezing below about 235 K)
     !!   where the PBL scheme has cloud:          at most cloud_fraction_rh, and at most just
     !!     below (by 0.01) the RH at the start of the time step, so that the PBL cloud sits
     !!     inside the PC2 window (erosion thins it, longwave cooling grows it) instead of grid-mean
@@ -3277,7 +3289,7 @@ module module_mp_tempo_main
     real(wp), dimension(:), intent(out) :: cf_rh0 !! cf_rh without the lowering to the RH at the start of the step
     real(wp), dimension(:), intent(in), optional :: hpbl1d
     integer, intent(in), optional :: land1d
-    real(wp) :: hgt, hgt_pbl, lapse, stable, cold, ascent
+    real(wp) :: hgt, hgt_pbl
     logical :: is_ocean
     integer :: k, nz
 
@@ -3296,26 +3308,16 @@ module module_mp_tempo_main
         cf_rhi(k) = max(cloud_fraction_rhi - dz1d(k)*cf_rhi_dz_slope, cf_rhi_min)
       endif
 
-      if (hgt < hgt_pbl .or. is_ocean) then
+      if (is_ocean) then
         cf_rh(k) = cloud_fraction_rh_pbl_water
-      else
-        ! stability: 0 at lapse rates of ascent_lapse_full and more, 1 at ascent_lapse_zero and less
-        ! lapse rate: the larger of those to the level below and to the level above
-        stable = 0._wp
-        if (nz > 1) then
-          lapse = -huge(1._wp)
-          if (k > 1) lapse = max(lapse, (temp(k-1) - temp(k)) / (0.5_wp*(dz1d(k-1) + dz1d(k))))
-          if (k < nz) lapse = max(lapse, (temp(k) - temp(k+1)) / (0.5_wp*(dz1d(k) + dz1d(k+1))))
-          stable = 1._wp - max(0._wp, min(1._wp, &
-            (lapse - ascent_lapse_zero) / (ascent_lapse_full - ascent_lapse_zero)))
-        endif
-        ! cold: 0 at 0 C and warmer, 1 at 253.15 K and colder
-        cold = max(0._wp, min(1._wp, (t0 - temp(k)) / (t0 - 253.15_wp)))
-        ! low-level resolved ascent: 0 at rest, 1 at ascent_w_max and faster, fading with height
-        ! above the surface
-        ascent = max(0._wp, min(1._wp, w1d(k)/ascent_w_max)) * exp(-(hgt - 0.5_wp*dz1d(k))/terrain_rh_decay)
-        cf_rh(k) = cloud_fraction_rh + max(stable, cold)*(1._wp - ascent) &
+      elseif (hgt < hgt_pbl) then
+        ! boundary layer over land: lowered toward cloud_fraction_rh in resolved ascent (upslope
+        ! flow over terrain, low-level convergence), by w/ascent_w_max (none at rest or in
+        ! descent, all of it at ascent_w_max and faster)
+        cf_rh(k) = cloud_fraction_rh_pbl_water - max(0._wp, min(1._wp, w1d(k)/ascent_w_max)) &
           * (cloud_fraction_rh_pbl_water - cloud_fraction_rh)
+      else
+        cf_rh(k) = cloud_fraction_rh
       endif
     enddo
 
@@ -3365,7 +3367,9 @@ module module_mp_tempo_main
       ! tendencies are grid-mean
       if (.not. l_qc(k)) then
 
-         if (ssatw(k) > (cf_rh(k)-1._wp) .and. ssatw(k) < 0._wp) then
+         ! no initiation where the stability shuts off the assumed ascent (isothermal layers,
+         ! inversions, the stratosphere)
+         if (ssatw(k) > (cf_rh(k)-1._wp) .and. ssatw(k) < 0._wp .and. ascent_scale(k) > 0._wp) then
             if (temp(k) > 253.15) then            
                tend%pra_sgi(k) = tend%pra_sgi(k) + 0.5_dp/bs*(bs+qc_mean) * odt
                tend%prw_sgi(k) = tend%prw_sgi(k) + tend%pra_sgi(k)*0.5_dp*(bs+qc_mean) ! kg/kg/s
