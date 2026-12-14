@@ -955,12 +955,13 @@ module module_mp_tempo_main
         tend%pra_sbl(k) = max(0._wp, cf_tgt - (qca1d(k) + qcfracten(k)*dt))*odt
         if (tend%pra_sbl(k) > 0._dp) then
           ! the new area gets the PBL scheme's in-cloud water and activated droplets
-          ! (no more than the PBL scheme's grid-mean water and the activated number in all)
+          ! (no more than the PBL scheme's grid-mean water; droplets up to the activated
+          ! in-cloud number over the PBL scheme's fraction, as a grid mean)
           qc_now = max(0._wp, qc1d(k) + qcten(k)*dt)
           tend%prw_sbl(k) = min(qc_tgt/cf_tgt*tend%pra_sbl(k), max(0._wp, qc_tgt - qc_now)*odt, vap_max)
-          sgs_nc = max(max(qcfrac_bl1d(k), 0.1)*nt_c_min, activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)))
-          if (present(nc1d)) tend%pnc_sbl(k) = min(sgs_nc/rho(k)*tend%pra_sbl(k)/cf_tgt, &
-            max(0._wp, sgs_nc/rho(k) - (nc1d(k) + ncten(k)*dt))*odt)
+          sgs_nc = max(nt_c_min, activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)))
+          if (present(nc1d)) tend%pnc_sbl(k) = max(0._wp, sgs_nc/rho(k)*cf_tgt - &
+            (nc1d(k) + ncten(k)*dt))*odt
           qcten(k) = qcten(k) + tend%prw_sbl(k)
           qvten(k) = qvten(k) - tend%prw_sbl(k)
           ncten(k) = ncten(k) + tend%pnc_sbl(k)
@@ -979,7 +980,7 @@ module module_mp_tempo_main
         tend%pra_sbl(k) = max(0._wp, cf_tgt - (qca1d(k) + qcfracten(k)*dt))*odt
         if (tend%prw_sbl(k) > 0._dp) then
           ! droplets up to the activated number over the PBL scheme's fraction (grid mean)
-          sgs_nc = max(max(qcfrac_bl1d(k), 0.1)*nt_c_min, activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)))
+          sgs_nc = max(nt_c_min, activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)))
           if (present(nc1d)) tend%pnc_sbl(k) = max(0._wp, sgs_nc/rho(k)*cf_tgt - &
             (nc1d(k) + ncten(k)*dt))*odt
         endif
@@ -3443,7 +3444,8 @@ module module_mp_tempo_main
               tend%prw_sgi(k) = 0._dp
             endif
           if (tend%prw_sgi(k)*dt*rho(k) > r1) then
-            xnc = max(tend%pra_sgi(k)*dt*nt_c_min, activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)))
+            ! grid-mean droplets: the new area times the activated (in-cloud) number
+            xnc = tend%pra_sgi(k)*dt*max(nt_c_min, activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)))
             if (present(nc1d)) then
               tend%pnc_sgs(k) = 0.5_wp*(xnc/rho(k)-nc1d(k) + abs(xnc/rho(k)-nc1d(k)))*odt
             endif 
@@ -3475,7 +3477,8 @@ module module_mp_tempo_main
               tend%prw_sgi(k) = 0._dp
             endif
             if (tend%prw_sgi(k)*dt*rho(k) > r1) then
-              xnc = max(tend%pra_sgi(k)*dt*nt_c_min, activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)))
+              ! grid-mean droplets: the new area times the activated (in-cloud) number
+            xnc = tend%pra_sgi(k)*dt*max(nt_c_min, activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)))
               if (present(nc1d)) then
                 tend%pnc_sgs(k) = 0.5_wp*(xnc/rho(k)-nc1d(k) + abs(xnc/rho(k)-nc1d(k)))*odt
               endif
@@ -3523,7 +3526,8 @@ module module_mp_tempo_main
           endif
 
           if ((tend%prw_slw(k)+tend%prw_sbl(k))*dt > r1) then
-            xnc = max(qcfrac_*nt_c_min, activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)))
+            ! grid-mean droplets: the liquid fraction times the activated (in-cloud) number
+            xnc = qcfrac_*max(nt_c_min, activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)))
             if (present(nc1d)) then
               tend%pnc_sgs(k) = 0.5_wp*(xnc/rho(k)-nc1d(k) + abs(xnc/rho(k)-nc1d(k)))*odt
             endif 
@@ -4381,6 +4385,12 @@ module module_mp_tempo_main
           tend%pni_inu(k) = 0.5_wp*(xnc-xni + abs(xnc-xni))*odt
           tend%pri_inu(k) = min(real(rate_max, kind=dp), xm0i*tend%pni_inu(k))
           tend%pni_inu(k) = tend%pri_inu(k)/xm0i
+          ! with cloud fraction on and ice present, ni is the in-cloud number: the nucleation tops
+          ! it up to xnc within the ice fraction, so the grid-mean rates are scaled by the fraction
+          if (cldfra .and. l_qi(k)) then
+            tend%pni_inu(k) = tend%pni_inu(k) * qifrac1d(k)
+            tend%pri_inu(k) = tend%pri_inu(k) * qifrac1d(k)
+          endif
         endif
         !>
         !> freezing of aqueous aerosols is based on [Koop et al. (2000)](https://doi.org/10.1038/35020537)
