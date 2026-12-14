@@ -5,7 +5,7 @@ module module_mp_tempo_main
     min_qv, roverrv, rdry, rv_gas => rv, r1, r2, nt_c_max, nt_c_min, t0, nrhg, rho_g, cloud_fraction_rh, cloud_fraction_rh_pbl_water, &
     meters3_to_liters, eps, aero_max, nwfa_default, nifa_default, cf_low, xm0i, lsub, cloud_fraction_rhi, &
     nt_c_l, nt_c_o, cf_ice_snow_start, rhi_subl_margin, rhi_ascent_margin, &
-    ascent_lapse_zero, ascent_lapse_full, iwc_min_cloud, ascent_w_max
+    ascent_lapse_zero, ascent_lapse_full, iwc_min_cloud, ascent_w_max, c_cube, oig1, cig
   use module_mp_tempo_utils, only : get_nuc, get_constant_cloud_number, snow_moments, calc_rslf, calc_rsif
   use module_mp_tempo_diags, only : reflectivity_10cm, effective_radius, max_hail_diam, &
     freezing_rain
@@ -178,6 +178,9 @@ module module_mp_tempo_main
     real(wp) :: subl_loss, qi_grid_after !! ice sublimation fraction update
     real(wp) :: frac_cd, frac_nc !! fractions that scale the condensation mass and number rates (cloud fraction on)
     real(wp), dimension(kts:kte) :: cf_rh, cf_rhi
+    real(wp), dimension(kts:kte) :: inv_tau_i !! inverse phase relaxation time of the in-cloud ice \([s^{-1}]\)
+    logical, dimension(kts:kte) :: l_mixed !! liquid and ice (or snow) at the start of the step
+    real(wp), dimension(kts:kte) :: cf_rh_base !! cf_rh before the mixed-phase cap
     real(wp), dimension(kts:kte) :: cf_rh0 !! cf_rh before the lowering to the RH under PBL-scheme cloud
     real(wp) :: vap_max
     real(wp), dimension(kts:kte) :: ssati_dep !! ice supersaturation seen by deposition (minimum overlap with liquid)
@@ -436,6 +439,7 @@ module module_mp_tempo_main
     ! grid-mean condensation and evaporation as with the cloud fraction off), except where the
     ! PBL scheme has cloud
     ascent_scale = 1._wp
+    l_mixed = .false.
     if (cf_on) then
     do k = 1, nz
       k_lo = max(k-1, 1)
@@ -461,7 +465,16 @@ module module_mp_tempo_main
     ! subgrid nucleation or haze freezing (zero-width PDF): ice forms only where the grid mean
     ! reaches the original thresholds, as with the cloud fraction off
     where (ascent_scale <= 0._wp) cf_rhi = 1._wp
+
+    ! mixed phase: where there is liquid and ice (or snow), deposition holds the vapor near ice
+    ! saturation, which is below cloud_fraction_rh colder than about -13 C. The liquid window
+    ! starts no higher than ice saturation there (qvsi/qvs), so that the liquid is removed
+    ! gradually (erosion and deposition in the overlap) instead of by grid-mean evaporation in one
+    ! step. Only where the window is open and there is liquid (PC2 initiation is unchanged). The
+    ! cap follows the temperature through the step (mixed_phase_crh after each thermo_vars)
+    l_mixed = (cf_rh < 1._wp) .and. (qc1d*rho > r1) .and. ((qi1d + qs1d)*rho > r1)
     endif
+    cf_rh_base = cf_rh
 
 
     if (present(nwfa1d)) then
@@ -559,6 +572,7 @@ module module_mp_tempo_main
     call thermo_vars(qv, temp, pres, rho, rhof, rhof2, qvs, delqvs, qvsi, &
       satw, sati, ssatw, ssati, diffu, visco, vsc2, ocp, lvap, tcond, lvt2, &
       supersaturated, cf_rh, above_cloud_fraction_rh)
+    call mixed_phase_crh(cf_on, l_mixed, cf_rh_base, qvs, qvsi, cf_rh)
     
     ! zero hail arrays and disable hail by default, then optionally compute
     qh1d = 0._wp
@@ -750,6 +764,7 @@ module module_mp_tempo_main
     call thermo_vars(qv, temp, pres, rhon, rhof, rhof2, qvs, delqvs, qvsi, &
       satw, sati, ssatw, ssati, diffu, visco, vsc2, ocp, lvap, tcond, lvt2, &
       supersaturated, cf_rh, above_cloud_fraction_rh)
+    call mixed_phase_crh(cf_on, l_mixed, cf_rh_base, qvs, qvsi, cf_rh)
 
     ! after update do cloud condensation / rain evaporation --------------------------------------
     ! cloud condensation
@@ -810,6 +825,7 @@ module module_mp_tempo_main
         call thermo_vars(qv, temp, pres, rhon, rhof, rhof2, qvs, delqvs, qvsi, &
           satw, sati, ssatw, ssati, diffu, visco, vsc2, ocp, lvap, tcond, lvt2, &
           supersaturated, cf_rh, above_cloud_fraction_rh)
+        call mixed_phase_crh(cf_on, l_mixed, cf_rh_base, qvs, qvsi, cf_rh)
       endif
     endif 
 
@@ -817,6 +833,12 @@ module module_mp_tempo_main
    if (cf_on) then
     zero_ssati = 0._wp
     call get_t1_subl(rho, temp, qvsi, tcond, diffu, zero_ssati, t1_dep)
+    ! inverse phase relaxation time of the in-cloud ice (cloud ice deposition rate per unit
+    ! supersaturation, as for the ice assumed ascent in ice_cloud_fraction)
+    inv_tau_i = 0._wp
+    do k = 1, nz
+      if (l_qi(k)) inv_tau_i(k) = c_cube*t1_dep(k)*diffu(k)*oig1*cig(5)*ni(k)*real(ilami(k), kind=wp)
+    enddo
 
     call ice_cloud_fraction(dz1d, temp, cf_rhi, l_qi, rho, qv, qvsi, qi1d, l_qs, qs1d, ssati, ssatw, qia1d, &
       qca1d, l_qc, qiten_bl1d, qiten, w1d, ocp, ascent_scale, ni1d, ni, ilami, diffu, t1_dep, tend, dt, odt)
@@ -824,7 +846,8 @@ module module_mp_tempo_main
     call liquid_cloud_fraction(cf_rh=cf_rh, temp=temp, pres=pres, dz1d=dz1d, l_qc=l_qc, l_qr=l_qr, rho=rho, qv=qv, &
       qvs=qvs, qc1d=qc1d, nc1d=nc1d, qcfrac1d=qca1d, w1d=w1d, lvap=lvap, ocp=ocp, &
       ssatw=ssatw, thten_swrad1d=thten_swrad1d, thten_lwrad1d=thten_lwrad1d, &
-      qvten_bl1d=qvten_bl1d, qcten_bl1d=qcten_bl1d, thten_bl1d=thten_bl1d, nwfa=nwfa, qc_bl1d=qc_bl1d, qcfrac_bl1d=qcfrac_bl1d, ascent_scale=ascent_scale, cf_rh0=cf_rh0, tend=tend, dt=dt, odt=odt)
+      qvten_bl1d=qvten_bl1d, qcten_bl1d=qcten_bl1d, thten_bl1d=thten_bl1d, nwfa=nwfa, qc_bl1d=qc_bl1d, qcfrac_bl1d=qcfrac_bl1d, ascent_scale=ascent_scale, cf_rh0=cf_rh0, &
+      qvsi=qvsi, qifrac1d=qia1d, inv_tau_i=inv_tau_i, tend=tend, dt=dt, odt=odt)
 
     do k = 1, nz
       ! where the PBL scheme has cloud, its cloud is the initiation (subgrid PBL cloud source,
@@ -987,6 +1010,7 @@ module module_mp_tempo_main
     call thermo_vars(qv, temp, pres, rhon, rhof, rhof2, qvs, delqvs, qvsi, &
     satw, sati, ssatw, ssati, diffu, visco, vsc2, ocp, lvap, tcond, lvt2, &
     supersaturated, cf_rh, above_cloud_fraction_rh)
+    call mixed_phase_crh(cf_on, l_mixed, cf_rh_base, qvs, qvsi, cf_rh)
    endif ! cf_on
 
     ! rain evaporation
@@ -1015,6 +1039,7 @@ module module_mp_tempo_main
       call thermo_vars(qv, temp, pres, rhon, rhof, rhof2, qvs, delqvs, qvsi, &
         satw, sati, ssatw, ssati, diffu, visco, vsc2, ocp, lvap, tcond, lvt2, &
         supersaturated, cf_rh, above_cloud_fraction_rh)
+      call mixed_phase_crh(cf_on, l_mixed, cf_rh_base, qvs, qvsi, cf_rh)
     endif 
 
     ! sedimentation ------------------------------------------------------------------------------
@@ -3225,6 +3250,20 @@ module module_mp_tempo_main
   end subroutine ice_cloud_fraction
 
 
+  subroutine mixed_phase_crh(cf_on, l_mixed, cf_rh_base, qvs, qvsi, cf_rh)
+    !! mixed-phase cap on the liquid critical RH: where there is liquid and ice (l_mixed), no
+    !! higher than ice saturation at the current temperature, qvsi/qvs (1 at 0 C and warmer).
+    !! cf_rh0 (the vapor limit of the liquid assumed ascent and the PBL-scheme source and
+    !! top-up) is not capped: those do not draw the vapor down toward ice saturation
+    logical, intent(in) :: cf_on
+    logical, dimension(:), intent(in) :: l_mixed
+    real(wp), dimension(:), intent(in) :: cf_rh_base, qvs, qvsi
+    real(wp), dimension(:), intent(inout) :: cf_rh
+    if (.not. cf_on) return
+    where (l_mixed) cf_rh = min(cf_rh_base, qvsi/qvs)
+  end subroutine mixed_phase_crh
+
+
   pure function dz_ramp(dz) result(f)
     !! weight for level thickness: 0 at dz = 100 m and below, rising smoothly to 1 (0.73 at
     !! 200 m, 0.93 at 300 m, 0.995 at 500 m). It is the shape of the assumed-ascent profile of
@@ -3342,19 +3381,22 @@ module module_mp_tempo_main
 
   subroutine liquid_cloud_fraction(cf_rh, temp, pres, dz1d, l_qc, l_qr, rho, qv, qvs, qc1d, nc1d, qcfrac1d, &
       w1d, lvap, ocp, ssatw, thten_swrad1d, thten_lwrad1d, qvten_bl1d, qcten_bl1d, &
-      thten_bl1d, nwfa, qc_bl1d, qcfrac_bl1d, ascent_scale, cf_rh0, tend, dt, odt)
-    use module_mp_tempo_params, only : rv, eps, nt_c_min, cf_low, ascent_w_max, ascent_min_qfz, hgfrz
+      thten_bl1d, nwfa, qc_bl1d, qcfrac_bl1d, ascent_scale, cf_rh0, qvsi, qifrac1d, inv_tau_i, tend, dt, odt)
+    use module_mp_tempo_params, only : rv, eps, nt_c_min, cf_low, ascent_w_max, ascent_min_qfz, hgfrz, t0
 
     real(wp), intent(in) :: dt, odt
     real(wp), dimension(:), intent(in) :: cf_rh
     real(wp), dimension(:), intent(in) :: temp, pres, rho, qv, qvs, qc1d, qcfrac1d, &
       w1d, lvap, ocp, ssatw, nwfa, thten_swrad1d, thten_lwrad1d, qvten_bl1d, qcten_bl1d, &
       thten_bl1d, dz1d, qc_bl1d, qcfrac_bl1d, ascent_scale, cf_rh0
+    real(wp), dimension(:), intent(in) :: qvsi !! saturation mixing ratio over ice
+    real(wp), dimension(:), intent(in) :: qifrac1d !! ice cloud fraction
+    real(wp), dimension(:), intent(in) :: inv_tau_i !! inverse phase relaxation time of the in-cloud ice
     real(wp), dimension(:), intent(in), optional :: nc1d
     logical, dimension(:), intent(in) :: l_qc, l_qr
     type(ty_tend), intent(inout) :: tend
     real(wp) :: orho, omega, dqsdt, al, bs, sd, qc_mean, qc_ini, qtot_mean, ls_cond, &
-      term1, term2, gterm, theta_to_temp, xnc, qcfrac_, cond_max, w_tmp
+      term1, term2, gterm, theta_to_temp, xnc, qcfrac_, cond_max, w_tmp, uptake
     integer :: k, nz
 
     nz = size(rho)
@@ -3401,6 +3443,38 @@ module module_mp_tempo_main
           endif 
 
         endif    
+
+        ! liquid in ice cloud (Korolev and Mazin, 2003): in the ascent (the larger of the resolved
+        ! and the assumed ascent, as for the liquid assumed ascent below), cooling produces
+        ! condensate at ls_cond, and at water saturation the in-cloud ice takes up vapor at
+        ! inv_tau_i*(qvs - qvsi). Where the ascent produces more than the ice can take up,
+        ! liquid forms in the ice cloud: the surplus condenses over the share of the ice cloud
+        ! it accounts for. The vapor may only be brought down to ice saturation (the latent heat
+        ! raises qvs, as in the other vapor limits). PC2 evolves the liquid from the next step
+        if (tend%prw_sgi(k) <= 0._dp .and. inv_tau_i(k) > 0._wp .and. qifrac1d(k) > 0._wp .and. &
+          temp(k) > hgfrz .and. temp(k) < t0 .and. ssatw(k) < 0._wp .and. ascent_scale(k) > 0._wp) then
+          w_tmp = max(w1d(k), ascent_w_max * dz_ramp(dz1d(k)) * ascent_scale(k))
+          ls_cond = al*dqsdt*9.8_wp*w_tmp*ocp(k)
+          uptake = inv_tau_i(k)*(qvs(k) - qvsi(k))
+          if (ls_cond > uptake) then
+            tend%prw_sgi(k) = qifrac1d(k)*(ls_cond - uptake)
+            tend%pra_sgi(k) = qifrac1d(k)*(1._wp - uptake/ls_cond)*odt
+            cond_max = max(0._wp, (qv(k) - qvsi(k))*odt - real(tend%prw_ini(k), kind=wp)) / &
+              (1._wp + qvsi(k)/qvs(k)*dqsdt*lvap(k)*ocp(k))
+            if (tend%prw_sgi(k) > cond_max) tend%prw_sgi(k) = cond_max
+            if ((qc1d(k) + tend%prw_sgi(k)*dt)*rho(k) <= r1 .or. &
+              (qcfrac1d(k) + tend%pra_sgi(k)*dt) < 0.05) then
+              tend%pra_sgi(k) = 0._dp
+              tend%prw_sgi(k) = 0._dp
+            endif
+            if (tend%prw_sgi(k)*dt*rho(k) > r1) then
+              xnc = max(tend%pra_sgi(k)*dt*nt_c_min, activate_cloud_number(temp(k), max(0.1_wp, w1d(k)), nwfa(k)))
+              if (present(nc1d)) then
+                tend%pnc_sgs(k) = 0.5_wp*(xnc/rho(k)-nc1d(k) + abs(xnc/rho(k)-nc1d(k)))*odt
+              endif
+            endif
+          endif
+        endif
       else 
         if ((abs(sd) > 1.e-6_wp) .and. qc1d(k) > r1) then
           qcfrac_ = qcfrac1d(k)
