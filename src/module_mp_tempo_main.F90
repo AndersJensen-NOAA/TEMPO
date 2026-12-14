@@ -4,7 +4,7 @@ module module_mp_tempo_main
   use module_mp_tempo_params, only : wp, sp, dp, &
     min_qv, roverrv, rdry, rv_gas => rv, r1, r2, nt_c_max, nt_c_min, t0, nrhg, rho_g, cloud_fraction_rh, cloud_fraction_rh_pbl_water, &
     meters3_to_liters, eps, aero_max, nwfa_default, nifa_default, cf_low, xm0i, lsub, cloud_fraction_rhi, &
-    nt_c_l, nt_c_o, cf_ice_snow_start, rhi_subl_margin, rhi_ascent_margin, cf_rhi_min, cf_rhi_dz_slope, &
+    nt_c_l, nt_c_o, cf_ice_snow_start, rhi_subl_margin, rhi_ascent_margin, &
     ascent_lapse_zero, ascent_lapse_full, iwc_min_cloud, ascent_w_max
   use module_mp_tempo_utils, only : get_nuc, get_constant_cloud_number, snow_moments, calc_rslf, calc_rsif
   use module_mp_tempo_diags, only : reflectivity_10cm, effective_radius, max_hail_diam, &
@@ -454,6 +454,10 @@ module module_mp_tempo_main
       cf_rh = 1._wp
       cf_rh0 = 1._wp
     endwhere
+    ! the same for ice: no ice PC2 window (in-cloud ice sublimates below ice saturation) and no
+    ! subgrid nucleation or haze freezing (zero-width PDF): ice forms only where the grid mean
+    ! reaches the original thresholds, as with the cloud fraction off
+    where (ascent_scale <= 0._wp) cf_rhi = 1._wp
     endif
 
 
@@ -3112,7 +3116,8 @@ module module_mp_tempo_main
           ! nucleation thresholds (grid-mean RHi >= RH_nuc, or water saturation below
           ! demott_nuc_tempc) the whole grid box nucleates (as in ice_nucleation): C = 1
           if (qiten(k)*dt > r1) then
-            if (ssati(k) >= demott_nuc_ssati .or. (ssatw(k) > eps .and. temp(k)-t0 < demott_nuc_tempc)) then
+            if (ssati(k) >= demott_nuc_ssati .or. (ssatw(k) > eps .and. temp(k)-t0 < demott_nuc_tempc) &
+              .or. cf_rhi(k) >= 1._wp) then
               tend%pra_ini(k) = 1._wp*odt
             else
               tend%pra_ini(k) = max(cf_low, min( &
@@ -3271,8 +3276,9 @@ module module_mp_tempo_main
     !!   above it, over land:                     cloud_fraction_rh
     !!     (no raise for stability or cold: the assumed ascent is scaled by stability
     !!     (ascent_scale), ice competes for the vapor through deposition with minimum overlap,
-    !!     and the stratosphere is kept free of liquid by temperature: no PC2 initiation below
-    !!     253.15 K, and homogeneous freezing below about 235 K)
+    !!     and where the stability shuts it off (isothermal layers, inversions, the stratosphere)
+    !!     cf_rh is 1, closing the PC2 window; no PC2 initiation there or below the homogeneous
+    !!     freezing temperature hgfrz)
     !!   where the PBL scheme has cloud:          at most cloud_fraction_rh, and at most just
     !!     below (by 0.01) the RH at the start of the time step, so that the PBL cloud sits
     !!     inside the PC2 window (erosion thins it, longwave cooling grows it) instead of grid-mean
@@ -3282,7 +3288,8 @@ module module_mp_tempo_main
     !! without hpbl1d, every level counts as above the boundary layer; without land1d, the
     !! column is land (as in get_constant_cloud_number)
     !!
-    !! ice: cloud_fraction_rhi, lowered for thick levels (dz > 100 m) warmer than -68 C
+    !! ice: cloud_fraction_rhi at all levels
+    !! both are 1 where the stability shuts off the assumed ascent (set in the caller)
     real(wp), dimension(:), intent(in) :: dz1d, temp, pres, qv, w1d
     logical, dimension(:), intent(in) :: l_pbl_cld
     real(wp), dimension(:), intent(out) :: cf_rh, cf_rhi
@@ -3304,9 +3311,6 @@ module module_mp_tempo_main
       hgt = hgt + dz1d(k)
 
       cf_rhi(k) = cloud_fraction_rhi
-      if (dz1d(k) > 100._wp .and. temp(k) > (t0 - 68._wp)) then
-        cf_rhi(k) = max(cloud_fraction_rhi - dz1d(k)*cf_rhi_dz_slope, cf_rhi_min)
-      endif
 
       if (is_ocean) then
         cf_rh(k) = cloud_fraction_rh_pbl_water
@@ -3336,7 +3340,7 @@ module module_mp_tempo_main
   subroutine liquid_cloud_fraction(cf_rh, temp, pres, dz1d, l_qc, l_qr, rho, qv, qvs, qc1d, nc1d, qcfrac1d, &
       w1d, lvap, ocp, ssatw, thten_swrad1d, thten_lwrad1d, qvten_bl1d, qcten_bl1d, &
       thten_bl1d, nwfa, qc_bl1d, qcfrac_bl1d, ascent_scale, cf_rh0, tend, dt, odt)
-    use module_mp_tempo_params, only : rv, eps, nt_c_min, cf_low, ascent_w_max, ascent_min_qfz
+    use module_mp_tempo_params, only : rv, eps, nt_c_min, cf_low, ascent_w_max, ascent_min_qfz, hgfrz
 
     real(wp), intent(in) :: dt, odt
     real(wp), dimension(:), intent(in) :: cf_rh
@@ -3346,7 +3350,7 @@ module module_mp_tempo_main
     real(wp), dimension(:), intent(in), optional :: nc1d
     logical, dimension(:), intent(in) :: l_qc, l_qr
     type(ty_tend), intent(inout) :: tend
-    real(wp) :: orho, omega, dqsdt, al, bs, sd, qc_mean, qtot_mean, ls_cond, &
+    real(wp) :: orho, omega, dqsdt, al, bs, sd, qc_mean, qc_ini, qtot_mean, ls_cond, &
       term1, term2, gterm, theta_to_temp, xnc, qcfrac_, cond_max, w_tmp
     integer :: k, nz
 
@@ -3368,12 +3372,15 @@ module module_mp_tempo_main
       if (.not. l_qc(k)) then
 
          ! no initiation where the stability shuts off the assumed ascent (isothermal layers,
-         ! inversions, the stratosphere)
-         if (ssatw(k) > (cf_rh(k)-1._wp) .and. ssatw(k) < 0._wp .and. ascent_scale(k) > 0._wp) then
-            if (temp(k) > 253.15) then            
-               tend%pra_sgi(k) = tend%pra_sgi(k) + 0.5_dp/bs*(bs+qc_mean) * odt
-               tend%prw_sgi(k) = tend%prw_sgi(k) + tend%pra_sgi(k)*0.5_dp*(bs+qc_mean) ! kg/kg/s
-            endif
+         ! inversions, the stratosphere), or below the homogeneous freezing temperature, where
+         ! all liquid freezes
+         if (ssatw(k) > (cf_rh(k)-1._wp) .and. ssatw(k) < 0._wp .and. ascent_scale(k) > 0._wp &
+           .and. temp(k) > hgfrz) then
+            ! from the vapor only: cloud water still present here (l_qc false) is being removed
+            ! by this step's tendencies. qc_ini <= bs keeps the new fraction <= 1
+            qc_ini = min(al * (qv(k)-qvs(k)), bs)
+            tend%pra_sgi(k) = tend%pra_sgi(k) + 0.5_dp/bs*(bs+qc_ini) * odt
+            tend%prw_sgi(k) = tend%prw_sgi(k) + tend%pra_sgi(k)*0.5_dp*(bs+qc_ini) ! kg/kg/s
 
             if ((qc1d(k) + tend%prw_sgi(k)*dt)*rho(k) <= r1) then
               tend%pra_sgi(k) = 0._dp
@@ -4295,7 +4302,7 @@ module module_mp_tempo_main
         !> freezing of aqueous aerosols is based on [Koop et al. (2000)](https://doi.org/10.1038/35020537)
         xni = ns(k)+ni(k) + (tend%pni_rfz(k)+tend%pni_wfz(k)+tend%pni_inu(k))*dt
         if (present(nwfa1d)) then
-          if (cldfra .and. .not. l_qi(k) .and. ssati(k) < 0.4_wp) then
+          if (cldfra .and. .not. l_qi(k) .and. ssati(k) < 0.4_wp .and. cf_rhi(k) < 1._wp) then
             ! with cloud fraction on, no ice in the grid box and the grid mean below the original
             ! threshold (RHi 1.4), homogeneous freezing happens in the moist part of the top-hat
             ! PDF (half-width w = 1 - cf_rhi) where the local RHi exceeds 1.4: it uses the mean
@@ -4327,7 +4334,7 @@ module module_mp_tempo_main
         ! At or above the original thresholds (grid-mean RHi >= 1 + demott_nuc_ssati, or water
         ! saturation below demott_nuc_tempc) the whole grid box nucleates, as with the cloud
         ! fraction off
-        if (cldfra .and. .not. l_qi(k) .and. .not. (ssati(k) >= demott_nuc_ssati .or. &
+        if (cldfra .and. .not. l_qi(k) .and. cf_rhi(k) < 1._wp .and. .not. (ssati(k) >= demott_nuc_ssati .or. &
           (ssatw(k) > eps .and. tempc < demott_nuc_tempc))) then
           new_ice_frac = max(cf_low, min((ssati(k) + 1._wp + (1._wp-cf_rhi(k)) - &
             (1._wp + demott_nuc_ssati)) / (2._wp*(1._wp-cf_rhi(k))), 1._wp))
