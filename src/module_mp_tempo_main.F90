@@ -3778,7 +3778,7 @@ module module_mp_tempo_main
     !! computes warm-rain process rates -- condensation/evaporation happen later
     use module_mp_tempo_params, only : d0r, d0c, r1, nbr, t_efrw, &
       t1_qr_qc, mu_r, am_r, ccg, obmr, ocg2, dr, org2, cre, fv_r, &
-      autocon_nr_factor
+      autocon_nr_factor, nu_c_ac_max, cf_low
 
     real(wp), intent(in) :: odt
     real(wp), dimension(:), intent(in) :: rhof, mvd_r, mvd_c, rr, nr, rc, nc, qcfrac1d
@@ -3787,7 +3787,7 @@ module module_mp_tempo_main
     type(ty_tend), intent(inout) :: tend
 
     real(dp) :: lamr, lamc, n0_r
-    real(wp) :: ef_rr, dc_g, dc_b, xdc, zeta1, zeta, taud, tau, ef_rw
+    real(wp) :: ef_rr, dc_g, dc_b, xdc, zeta1, zeta, taud, tau, ef_rw, nu_ac
     integer :: k, nz, nu_c, idx
 
     nz = size(l_qc)
@@ -3814,6 +3814,16 @@ module module_mp_tempo_main
           lamc = 1._dp / ilamc(k)       
           xdc = max(d0c*1.e6_wp, ((rc(k)/(am_r*nc(k)))**obmr) * 1.e6_wp)
           dc_g = ((ccg(3,nu_c)*ocg2(nu_c))**obmr / lamc) * 1.e6_wp
+          ! subgrid (partial) liquid cloud, formed and grown mostly by condensation in slow
+          ! ascent, has narrower droplet spectra: for autoconversion only, the shape parameter is
+          ! nu_c/C (at most nu_c_ac_max). At the same mean-volume diameter the gamma distribution's
+          ! dc_g scales with ((nu+6)(nu+5)(nu+4)/((nu+3)(nu+2)(nu+1)))^(1/3)
+          nu_ac = min(nu_c_ac_max, real(nu_c, kind=wp)/max(qcfrac1d(k), cf_low))
+          if (nu_ac > real(nu_c, kind=wp)) then
+            dc_g = dc_g * ((nu_ac+6._wp)*(nu_ac+5._wp)*(nu_ac+4._wp)/((nu_ac+3._wp)*(nu_ac+2._wp)*(nu_ac+1._wp)) / &
+              ((nu_c+6._wp)*(nu_c+5._wp)*(nu_c+4._wp)/((nu_c+3._wp)*(nu_c+2._wp)*(nu_c+1._wp))))**(1._wp/3._wp)
+            dc_g = max(dc_g, xdc) ! dc_b below needs dc_g >= xdc
+          endif
           dc_b = (xdc*xdc*xdc*dc_g*dc_g*dc_g - xdc*xdc*xdc*xdc*xdc*xdc) &
               **(1._wp/6._wp)
           zeta1 = 0.5_wp*((6.25e-6_wp*xdc*dc_b*dc_b*dc_b - 0.4_wp) &

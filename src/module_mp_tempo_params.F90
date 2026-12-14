@@ -93,6 +93,7 @@ module module_mp_tempo_params
   real(wp), parameter :: nu_c_scale = 1000.e6_wp !! scaling parameter for nu_c
   integer, parameter :: nu_c_max = 15 !! maximum value for nu_c
   integer, parameter :: nu_c_min = 2 !! minimum value for nu_c
+  real(wp), parameter :: nu_c_ac_max = 30._wp !! maximum shape parameter of the cloud droplets for autoconversion in subgrid (partial) liquid cloud (nu_c/C)
 
   real(wp), parameter :: naccn0 = 300.0e6_wp !! used for water-friendly aerosol initialization
   real(wp), parameter :: naccn1 = 50.0e6_wp !! used for water-friendly aerosol initialization
