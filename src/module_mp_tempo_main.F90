@@ -183,7 +183,7 @@ module module_mp_tempo_main
     real(wp), dimension(kts:kte) :: ssati_dep !! ice supersaturation seen by deposition (minimum overlap with liquid)
     real(wp) :: ov_frac, ssatw_ov, ssati_rest
     real(wp), dimension(kts:kte) :: ascent_scale !! strength of the assumed ascent from the local lapse rate (0 to 1)
-    real(wp) :: lapse, dz_lapse
+    real(wp) :: lapse
     real(wp) :: lapse_zero
     real(wp), dimension(kts:kte) :: t1_dep, zero_ssati !! thermodynamic factor of ice deposition at ice saturation
     integer :: k_lo, k_hi
@@ -426,8 +426,8 @@ module module_mp_tempo_main
     call set_critical_rh(dz1d, temp, pres, qv, w1d, l_pbl_crh, cf_rh, cf_rhi, cf_rh0, hpbl1d, land1d)
 
     ! the assumed ascent stands for unresolved vertical motion, which static stability suppresses
-    ! and deeper levels hide more of: it has full strength where the lapse rate (centered over the
-    ! neighboring levels) is at least ascent_lapse_full and decreases linearly to none at a lapse
+    ! and deeper levels hide more of: it has full strength where the lapse rate (the larger of those to the
+    ! levels below and above) is at least ascent_lapse_full and decreases linearly to none at a lapse
     ! rate that falls with level thickness, from ascent_lapse_zero for levels 100 m thick and
     ! thinner to 0 (isothermal) for thick levels (dz_ramp). So stable but thick levels keep some
     ! ascent, and isothermal layers and inversions (the stratosphere) have none. Set once for the
@@ -442,8 +442,11 @@ module module_mp_tempo_main
       k_hi = min(k+1, nz)
       ascent_scale(k) = 1._wp
       if (k_hi > k_lo) then
-        dz_lapse = sum(dz1d(k_lo:k_hi)) - 0.5_wp*(dz1d(k_lo) + dz1d(k_hi))
-        lapse = (temp(k_lo) - temp(k_hi)) / dz_lapse
+        ! the larger of the lapse rates to the level below and to the level above, so that the
+        ! top level of a well-mixed layer capped by an inversion (PBL cloud top) counts as unstable
+        lapse = -huge(1._wp)
+        if (k > 1) lapse = max(lapse, (temp(k-1) - temp(k)) / (0.5_wp*(dz1d(k-1) + dz1d(k))))
+        if (k < nz) lapse = max(lapse, (temp(k) - temp(k+1)) / (0.5_wp*(dz1d(k) + dz1d(k+1))))
         lapse_zero = ascent_lapse_zero * (1._wp - dz_ramp(dz1d(k)))
         ascent_scale(k) = max(0._wp, min(1._wp, &
           (lapse - lapse_zero) / (ascent_lapse_full - lapse_zero)))
