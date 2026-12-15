@@ -666,8 +666,14 @@ module module_mp_tempo_main
         ilamr, mvd_r, l_qg, rg, ng, ilamg, idx_bg, l_qh, rh, nh, ilamh, qia1d, cf_on, tend, odt)
     endif
     if (.not. tempo_cfgs%turn_off_micro_flag) then
-      call riming(temp, rhof, rhof2, visco, vsc2, tcond, diffu, delqvs, l_qc, rc, nc, ilamc, mvd_c, l_qs, rs, &
-        smo0, smob, smoc, smoe, vtboost, l_qg, rg, ng, ilamg, idx_bg, l_qh, rh, nh, ilamh, qca1d, tend, odt)
+      if (cf_on) then
+        call riming(temp, rhof, rhof2, visco, vsc2, tcond, diffu, delqvs, l_qc, rc, nc, ilamc, mvd_c, l_qs, rs, &
+          smo0, smob, smoc, smoe, vtboost, l_qg, rg, ng, ilamg, idx_bg, l_qh, rh, nh, ilamh, qca1d, tend, odt, &
+          ssatw=ssatw)
+      else
+        call riming(temp, rhof, rhof2, visco, vsc2, tcond, diffu, delqvs, l_qc, rc, nc, ilamc, mvd_c, l_qs, rs, &
+          smo0, smob, smoc, smoe, vtboost, l_qg, rg, ng, ilamg, idx_bg, l_qh, rh, nh, ilamh, qca1d, tend, odt)
+      endif
     endif 
     if (.not. tempo_cfgs%turn_off_micro_flag) then
       call melting(rhof2, rho, temp, qvsi, tcond, diffu, vsc2, ssati, delqvs, &
@@ -3855,7 +3861,8 @@ module module_mp_tempo_main
 
 
   subroutine riming(temp, rhof, rhof2, visco, vsc2, tcond, diffu, delqvs, l_qc, rc, nc, ilamc, mvd_c, &
-    l_qs, rs, smo0, smob, smoc, smoe, vtboost, l_qg, rg, ng, ilamg, idx, l_qh, rh, nh, ilamh, qcfrac1d, tend, odt)
+    l_qs, rs, smo0, smob, smoc, smoe, vtboost, l_qg, rg, ng, ilamg, idx, l_qh, rh, nh, ilamh, qcfrac1d, tend, odt, &
+    ssatw)
     !! snow and graupel riming
     use module_mp_tempo_params, only : d0c, d0s, nbs, ds, t_efsw, t1_qs_qc, &
       r_g, bm_g, mu_g, av_g, cgg, ogg3, bv_g, rho_w, t0, d0g, pi, cge, ogg2, &
@@ -3875,6 +3882,8 @@ module module_mp_tempo_main
     real(dp) :: xds, xdg, n0_g, lamc, xdh, n0_h, prg_wet
     real(wp) :: ef_sw, vtg, stoke_g, const_ri, tempc, rime_dens, ef_gw, ef_hw
     real(wp) :: t1_qg_qc, r_frac, g_frac, vts, tf, snow_dens_frac, t1_qh_qc, t2_qg_me
+    real(wp), dimension(:), intent(in), optional :: ssatw !! grid-mean water supersaturation (present with cloud fraction on)
+    logical :: l_convert
     integer :: k, nz, idxs, nu_c
 
     nz = size(l_qc)
@@ -3901,8 +3910,15 @@ module module_mp_tempo_main
           !> growth rate for snow by a factor rime_threshold, convert a portion of rimed snow
           !> to graupel
           if (temp(k) < t0) then
-            if (tend%prs_scw(k) > rime_threshold*tend%prs_sde(k) .and. &
-              tend%prs_sde(k) > eps) then
+            l_convert = tend%prs_scw(k) > rime_threshold*tend%prs_sde(k) .and. &
+              tend%prs_sde(k) > eps
+            !> with prognostic cloud fraction, rimed snow is not converted to graupel
+            !> (g_frac = 0) in subgrid liquid cloud (cloud fraction < 1) or where the grid mean
+            !> is below water saturation; the rime stays on the snow
+            if (present(ssatw)) then
+              if (qcfrac1d(k) < 1._wp .or. ssatw(k) < 0._wp) l_convert = .false.
+            endif
+            if (l_convert) then
               r_frac = min(30.0_dp, tend%prs_scw(k)/tend%prs_sde(k))
               g_frac = min(rime_conversion, 0.15_wp + (r_frac-2._wp)*.028_wp)
               vtboost(k) = min(1.5_wp, 1.1_wp + (r_frac-2.)*.014_wp)
