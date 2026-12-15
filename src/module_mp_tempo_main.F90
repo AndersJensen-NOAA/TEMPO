@@ -773,8 +773,11 @@ module module_mp_tempo_main
 
       do k = 1, nz
          ! with cloud fraction on, condensation/evaporation acts on the grid mean only outside
-         ! cf_rh < RH < 1
-         if (.not. cf_on .or. satw(k) <= cf_rh(k) .or. satw(k) >= 1.) then
+         ! cf_rh < RH < 1. Inside it, existing liquid in mixed-phase levels (liquid with ice or
+         ! snow, below 0 C) still evaporates toward water saturation: the ice and snow draw the
+         ! vapor down (Wegener-Bergeron-Findeisen) and PC2 erosion, C(1-C), is zero at C = 1
+         if (.not. cf_on .or. satw(k) <= cf_rh(k) .or. satw(k) >= 1. .or. &
+           (l_mixed(k) .and. temp(k) < t0 .and. tend%prw_vcd(k) < 0._dp .and. rc(k) > r1)) then
           ! rc and nc are in-cloud, so the evaporation rates are scaled by the liquid fraction
           frac_cd = qca1d(k)
           frac_nc = qca1d(k)
