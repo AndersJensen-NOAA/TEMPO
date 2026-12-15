@@ -1027,7 +1027,7 @@ module module_mp_tempo_main
     ! rain evaporation
     if (.not. tempo_cfgs%turn_off_micro_flag) then
       call rain_evaporation(rho, temp, ssatw, lvap, tcond, diffu, vsc2, rhof2, &
-        qv, qvs, l_qr, rr, nr, ilamr, cf_rh, l_qc, qca1d, cf_on, tend, odt)
+        qv, qvs, l_qr, rr, nr, ilamr, tend, odt)
 
       do k = 1, nz
         qrten(k) = qrten(k) - tend%prv_rev(k)
@@ -3043,7 +3043,7 @@ module module_mp_tempo_main
 
 
   subroutine rain_evaporation(rho, temp, ssatw, lvap, tcond, diffu, &
-    vsc2, rhof2, qv, qvs, l_qr, rr, nr, ilamr, cf_rh, l_qc, qca1d, cldfra, tend, odt)
+    vsc2, rhof2, qv, qvs, l_qr, rr, nr, ilamr, tend, odt)
     !! rain evaporation that includes reduction in the evaporation rate
     !! in the presence of melting graupel
     use module_mp_tempo_params, only : eps, r1, t0, orv, pi, rho_w, &
@@ -3052,9 +3052,8 @@ module module_mp_tempo_main
     real(wp), intent(in) :: odt
     type(ty_tend), intent(inout) :: tend
     real(wp), dimension(:), intent(in) :: rho, temp, ssatw, lvap, tcond, diffu, vsc2, rhof2, &
-      qv, qvs, rr, nr, cf_rh, qca1d
-    logical, dimension(:), intent(in) :: l_qr, l_qc
-    logical, intent(in) :: cldfra !! prognostic cloud fraction on
+      qv, qvs, rr, nr
+    logical, dimension(:), intent(in) :: l_qr
     real(dp), dimension(:), intent(in) :: ilamr
     real(wp) :: orho, tempc, otemp, &
       rvs, rvs_p, rvs_pp, gamsc, alphsc, xsat, t1_evap, rate_max, eva_factor
@@ -3103,13 +3102,7 @@ module module_mp_tempo_main
           tend%pnr_rev(k) = min(real(nr(k)*0.99*orho*odt, kind=dp),  &
               tend%prv_rev(k) * nr(k)/rr(k))
          endif  
-      endif
-      if (cldfra .and. l_qc(k)) then
-         if (ssatw(k) > cf_rh(k)-0.99) then
-            tend%prv_rev(k) = tend%prv_rev(k) * (1.-qca1d(k))
-            tend%pnr_rev(k) = tend%pnr_rev(k) * (1.-qca1d(k))
-         endif
-      endif
+        endif 
     enddo 
   end subroutine rain_evaporation
 
