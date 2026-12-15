@@ -4315,7 +4315,7 @@ module module_mp_tempo_main
     use module_mp_tempo_params, only : r_r, r_c, hgfrz, rho_i, xm0i, &
       tpg_qrfz, tpi_qrfz, tni_qrfz, tnr_qrfz, tpi_qcfz, tni_qcfz, &
       demott_nuc_ssati, eps, icenuc_max, tno, ato, max_ni, meters3_to_liters, &
-      demott_nuc_tempc
+      demott_nuc_tempc, r1
 
     real(wp), intent(in) :: dt, odt
     type(ty_tend), intent(inout) :: tend
@@ -4329,6 +4329,7 @@ module module_mp_tempo_main
     real(wp) :: rate_max, tempc, xni, xnc, rime_autoconv_ratio, ssati_nuc, ssatw_nuc, new_ice_frac
     real(wp) :: w_pdf, rhi_hi, hom_frac, rhi_loc, ssatw_loc
     integer :: k, nz, idx_in, idx_r, idx_r1, idx_tc, idx_c, idx_n
+    logical :: l_nuc_grid, l_nuc_liq
 
     nz = size(qv)
     do k = 1, nz
@@ -4395,7 +4396,13 @@ module module_mp_tempo_main
           ssati_nuc = demott_nuc_ssati
           ssatw_nuc = eps
         endif
-        if ((ssati(k) >= ssati_nuc) .or. (ssatw(k) > ssatw_nuc .and. tempc < demott_nuc_tempc)) then
+        l_nuc_grid = (ssati(k) >= ssati_nuc) .or. (ssatw(k) > ssatw_nuc .and. tempc < demott_nuc_tempc)
+        ! with cloud fraction on, the liquid part of the grid box is at water saturation: below
+        ! demott_nuc_tempc, cloud water present activates nucleation there (as water saturation
+        ! does with the cloud fraction off), scaled by the liquid fraction
+        l_nuc_liq = cldfra .and. (.not. l_nuc_grid) .and. (tempc < demott_nuc_tempc) .and. &
+          (rc(k) > r1) .and. (qcfrac1d(k) > 0._wp)
+        if (l_nuc_grid .or. l_nuc_liq) then
           if (present(nifa1d)) then
             xnc = demott_nucleation(tempc, rho(k), nifa(k))
           else
@@ -4404,11 +4411,16 @@ module module_mp_tempo_main
 
           xni = ni(k) + (tend%pni_rfz(k)+tend%pni_wfz(k))*dt
           tend%pni_inu(k) = 0.5_wp*(xnc-xni + abs(xnc-xni))*odt
-          tend%pri_inu(k) = min(real(rate_max, kind=dp), xm0i*tend%pni_inu(k))
+          ! no nucleation where the grid mean is below ice saturation (possible with cloud water
+          ! present when the cloud fraction is on)
+          tend%pri_inu(k) = max(0._dp, min(real(rate_max, kind=dp), xm0i*tend%pni_inu(k)))
           tend%pni_inu(k) = tend%pri_inu(k)/xm0i
           ! with cloud fraction on and ice present, ni is the in-cloud number: the nucleation tops
           ! it up to xnc within the ice fraction, so the grid-mean rates are scaled by the fraction
-          if (cldfra .and. l_qi(k)) then
+          if (l_nuc_liq) then
+            tend%pni_inu(k) = tend%pni_inu(k) * qcfrac1d(k)
+            tend%pri_inu(k) = tend%pri_inu(k) * qcfrac1d(k)
+          elseif (cldfra .and. l_qi(k)) then
             tend%pni_inu(k) = tend%pni_inu(k) * qifrac1d(k)
             tend%pri_inu(k) = tend%pri_inu(k) * qifrac1d(k)
           endif
@@ -4449,7 +4461,7 @@ module module_mp_tempo_main
         ! At or above the original thresholds (grid-mean RHi >= 1 + demott_nuc_ssati, or water
         ! saturation below demott_nuc_tempc) the whole grid box nucleates, as with the cloud
         ! fraction off
-        if (cldfra .and. .not. l_qi(k) .and. cf_rhi(k) < 1._wp .and. .not. (ssati(k) >= demott_nuc_ssati .or. &
+        if (cldfra .and. .not. l_nuc_liq .and. .not. l_qi(k) .and. cf_rhi(k) < 1._wp .and. .not. (ssati(k) >= demott_nuc_ssati .or. &
           (ssatw(k) > eps .and. tempc < demott_nuc_tempc))) then
           new_ice_frac = max(cf_low, min((ssati(k) + 1._wp + (1._wp-cf_rhi(k)) - &
             (1._wp + demott_nuc_ssati)) / (2._wp*(1._wp-cf_rhi(k))), 1._wp))
