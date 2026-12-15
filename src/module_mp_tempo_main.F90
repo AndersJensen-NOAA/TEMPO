@@ -67,7 +67,7 @@ module module_mp_tempo_main
       pna_rca, pna_sca, pna_gca, pnd_rcd, pnd_scd, pnd_gcd, & ! aerosol
       prw_sgi, prw_sbl, prw_slw, prw_sge, pnc_sgs, pnc_sbl, & ! cloud fraction
       pra_sgi, pra_sbl, pra_slw, pra_sge, pra_ini, prw_ini, pni_ini, pni_ias, pni_isf, & ! cloud fraction
-      pra_wcd, pra_ide, pra_ifs, pra_wsd, pra_isb, pra_iml, pra_wfz, & ! cloud fraction only
+      pra_wcd, pra_ide, pra_ifs, pra_wsd, pra_iml, pra_wfz, & ! cloud fraction only
       prw_las, pra_las ! liquid growth in the assumed ascent
   end type
 
@@ -339,7 +339,6 @@ module module_mp_tempo_main
     tend%pra_ide => tend_work(:, 97)
     tend%pra_ifs => tend_work(:, 98)
     tend%pra_wsd => tend_work(:, 99)
-    tend%pra_isb => tend_work(:, 100)
     tend%pra_iml => tend_work(:, 101)
     tend%pra_wfz => tend_work(:, 102)
     tend%pni_isf => tend_work(:, 103)
@@ -1328,13 +1327,6 @@ module module_mp_tempo_main
           qca1d(k) = qca1d(k) + qcfracten(k)*dt
         endif
         qia1d(k) = qia1d(k) + qifracten(k)*dt
-
-        ! snow present with cloud ice: raise the ice fraction toward the snow-based estimate
-        if ((qi1d(k) + qs1d(k) > 1.e-4) .and. (qi1d(k) > 1.e-9) .and. qia1d(k) < 0.9) then
-           frac_inc = qia1d(k)
-           qia1d(k) = min(qia1d(k) + max(5.57_wp*(1000._wp*qs1d(k))**(0.78_wp), cf_low), 0.9_wp)
-           tend%pra_isb(k) = (qia1d(k) - frac_inc)*odt
-        endif
       endif
    enddo
 
