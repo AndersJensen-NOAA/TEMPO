@@ -3464,7 +3464,7 @@ module module_mp_tempo_main
             ! grid-mean droplets: the new area times the activated (in-cloud) number
             ! (activated at the in-cloud updraft of the new fraction)
             xnc = tend%pra_sgi(k)*dt*max(nt_c_min, activate_cloud_number(temp(k), &
-              w_act_subgrid(w1d(k), dz1d(k), ascent_scale(k), qcfrac1d(k) + tend%pra_sgi(k)*dt), nwfa(k)))
+              w_act_subgrid(w1d(k), dz1d(k), ascent_scale(k), real(qcfrac1d(k) + tend%pra_sgi(k)*dt, kind=wp)), nwfa(k)))
             if (present(nc1d)) then
               tend%pnc_sgs(k) = 0.5_wp*(xnc/rho(k)-nc1d(k) + abs(xnc/rho(k)-nc1d(k)))*odt
             endif 
@@ -3499,7 +3499,7 @@ module module_mp_tempo_main
               ! grid-mean droplets: the new area times the activated (in-cloud) number
             ! (activated at the in-cloud updraft of the new fraction)
             xnc = tend%pra_sgi(k)*dt*max(nt_c_min, activate_cloud_number(temp(k), &
-              w_act_subgrid(w1d(k), dz1d(k), ascent_scale(k), qcfrac1d(k) + tend%pra_sgi(k)*dt), nwfa(k)))
+              w_act_subgrid(w1d(k), dz1d(k), ascent_scale(k), real(qcfrac1d(k) + tend%pra_sgi(k)*dt, kind=wp)), nwfa(k)))
               if (present(nc1d)) then
                 tend%pnc_sgs(k) = 0.5_wp*(xnc/rho(k)-nc1d(k) + abs(xnc/rho(k)-nc1d(k)))*odt
               endif
