@@ -4565,15 +4565,16 @@ module module_mp_tempo_main
     real(dp) :: lamr, n0_r, n0_g, n0_h
     integer :: k, nz, idx_i, idx_i1
     real(wp), dimension(:), allocatable :: t1_subl
-    real(wp), dimension(:), intent(in), optional :: ssati_grid !! grid-mean ice supersaturation (snow, graupel, hail)
+    real(wp), dimension(:), intent(in), optional :: ssati_grid !! grid-mean ice supersaturation (graupel, hail)
     real(wp), dimension(:), allocatable :: ssg, t1g
 
     nz = size(l_qi)
     allocate(t1_subl(nz), source=0._wp)
     call get_t1_subl(rho, temp, qvsi, tcond, diffu, ssati, t1_subl)
-    ! snow, graupel and hail have no cloud fraction: spread over the grid box, they see the
+    ! graupel and hail have no cloud fraction: spread over the grid box, they see the
     ! grid-mean vapor (the area-weighted mean of water saturation in the liquid and the
-    ! clear-air vapor outside it)
+    ! clear-air vapor outside it). Snow forms from cloud ice and falls through the ice cloud,
+    ! so it sees the same vapor as cloud ice (ssati, the overlap-weighted mean)
     allocate(ssg(nz), source=ssati)
     if (present(ssati_grid)) ssg = ssati_grid
     allocate(t1g(nz), source=0._wp)
@@ -4680,7 +4681,7 @@ module module_mp_tempo_main
         if (l_qs(k)) then
           c_snow = c_sqrd + (temp(k)-t0+1.5_wp)*(c_cube-c_sqrd)/(-30._wp+1.5_wp)
           c_snow = max(c_sqrd, min(c_snow, c_cube))
-          tend%prs_sde(k) = c_snow*t1g(k)*diffu(k)*ssg(k)*rvs * (t1_qs_sd*smo1(k) + &
+          tend%prs_sde(k) = c_snow*t1_subl(k)*diffu(k)*ssati(k)*rvs * (t1_qs_sd*smo1(k) + &
             t2_qs_sd*rhof2(k)*vsc2(k)*smof(k))
           if (tend%prs_sde(k) < 0._dp) then
             tend%prs_sde(k) = max(real(-rs(k)*odt, kind=dp), &
