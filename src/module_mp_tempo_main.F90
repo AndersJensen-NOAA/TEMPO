@@ -663,7 +663,7 @@ module module_mp_tempo_main
     if (.not. tempo_cfgs%turn_off_micro_flag) then
       call ice_processes(rhof, rhof2, rho, w1d, temp, cf_rhi, qv, qvsi, tcond, diffu, &
         vsc2, ssati_dep, l_qi, ri, ni, ilami, l_qs, rs, smoe, smof, smo1, rr, nr, &
-        ilamr, mvd_r, l_qg, rg, ng, ilamg, idx_bg, l_qh, rh, nh, ilamh, qia1d, cf_on, tend, odt)
+        ilamr, mvd_r, l_qg, rg, ng, ilamg, idx_bg, l_qh, rh, nh, ilamh, qia1d, cf_on, tend, odt, ssati_grid=ssati)
     endif
     if (.not. tempo_cfgs%turn_off_micro_flag) then
       if (cf_on) then
@@ -3196,13 +3196,15 @@ module module_mp_tempo_main
           ! deposition stops just above the RHi where ice in cloud may sublimate
           ! (cf_rhi + rhi_subl_margin, in ice_processes), so the two never act in the same step
           rhi_dep = cf_rhi(k) + rhi_ascent_margin
-          if (ssati_total > rhi_dep .and. ssati(k) < 0._wp) then             
+          ! the ice fraction keeps growing while the forcing acts, also above ice saturation
+          ! (the gterm uses |sd|, the distance from ice saturation)
+          if (ssati_total > rhi_dep) then
              qi_ = qi1d(k)
              ! (the saturation deficit test is relative to saturation, so the assumed ascent
              ! stops at the same RHi at all temperatures)
              if ((abs(sd) > 1.e-2_wp*qvsi(k)) .and. qi_ > r1) then
                 qifrac_ = qifrac1d(k)
-                term1 = ((1._wp-qifrac_)**2*qifrac_**2/qi_) + (qifrac_**2*(1._wp-qifrac_)**2/sd)
+                term1 = ((1._wp-qifrac_)**2*qifrac_**2/qi_) + (qifrac_**2*(1._wp-qifrac_)**2/abs(sd))
                 term2 = (1._wp-qifrac_)**2 + qifrac_**2
                 gterm = 0.5_wp*term1/term2
                 
@@ -3242,7 +3244,14 @@ module module_mp_tempo_main
                     max(0._wp, max_ni*qifrac_/rho(k) - ni1d(k))*odt)
                 endif
                 tend%pra_ini(k) = tend%pra_ini(k) + frac_rate
-                tend%prw_ini(k) = tend%prw_ini(k) + dep_rate
+                ! above ice saturation (ssati >= 0) the assumed ascent only expands the ice
+                ! fraction: deposition onto the ice is done in ice_processes (grid supersaturation),
+                ! so it is not added here, and no new crystals form (pni_ias)
+                if (ssati(k) < 0._wp) then
+                  tend%prw_ini(k) = tend%prw_ini(k) + dep_rate
+                else
+                  tend%pni_ias(k) = 0._dp
+                endif
 
              endif
           endif
@@ -4561,7 +4570,7 @@ module module_mp_tempo_main
 
   subroutine ice_processes(rhof, rhof2, rho, w1d, temp, cf_rhi, qv, qvsi, tcond, diffu, &
     vsc2, ssati, l_qi, ri, ni, ilami, l_qs, rs, smoe, smof, smo1, rr, nr, ilamr, &
-    mvd_r, l_qg, rg, ng, ilamg, idx, l_qh, rh, nh, ilamh, qifrac1d, cldfra, tend, odt)
+    mvd_r, l_qg, rg, ng, ilamg, idx, l_qh, rh, nh, ilamh, qifrac1d, cldfra, tend, odt, ssati_grid)
     !! ice processes including cloud ice depositional growth, conversion of cloud ice
     !! to snow, snow collecting cloud ice, rain collecting cloud ice, snow depositional growth, 
     !! and graupel sublimation
@@ -4583,10 +4592,19 @@ module module_mp_tempo_main
     real(dp) :: lamr, n0_r, n0_g, n0_h
     integer :: k, nz, idx_i, idx_i1
     real(wp), dimension(:), allocatable :: t1_subl
+    real(wp), dimension(:), intent(in), optional :: ssati_grid !! grid-mean ice supersaturation (snow, graupel, hail)
+    real(wp), dimension(:), allocatable :: ssg, t1g
 
     nz = size(l_qi)
     allocate(t1_subl(nz), source=0._wp)
     call get_t1_subl(rho, temp, qvsi, tcond, diffu, ssati, t1_subl)
+    ! snow, graupel and hail have no cloud fraction: spread over the grid box, they see the
+    ! grid-mean vapor (the area-weighted mean of water saturation in the liquid and the
+    ! clear-air vapor outside it)
+    allocate(ssg(nz), source=ssati)
+    if (present(ssati_grid)) ssg = ssati_grid
+    allocate(t1g(nz), source=0._wp)
+    call get_t1_subl(rho, temp, qvsi, tcond, diffu, ssg, t1g)
 
     do k = 1, nz
       otemp = 1._wp/temp(k)
@@ -4689,7 +4707,7 @@ module module_mp_tempo_main
         if (l_qs(k)) then
           c_snow = c_sqrd + (temp(k)-t0+1.5_wp)*(c_cube-c_sqrd)/(-30._wp+1.5_wp)
           c_snow = max(c_sqrd, min(c_snow, c_cube))
-          tend%prs_sde(k) = c_snow*t1_subl(k)*diffu(k)*ssati(k)*rvs * (t1_qs_sd*smo1(k) + &
+          tend%prs_sde(k) = c_snow*t1g(k)*diffu(k)*ssg(k)*rvs * (t1_qs_sd*smo1(k) + &
             t2_qs_sd*rhof2(k)*vsc2(k)*smof(k))
           if (tend%prs_sde(k) < 0._dp) then
             tend%prs_sde(k) = max(real(-rs(k)*odt, kind=dp), &
@@ -4701,10 +4719,10 @@ module module_mp_tempo_main
         endif
        
         if (l_qg(k)) then
-          if (ssati(k) < -eps) then
+          if (ssg(k) < -eps) then
             n0_g = ng(k)*ogg2*(1._wp/ilamg(k))**cge(2,1)
             t2_qg_sd = 0.28_wp*sc3*sqrt(av_g(idx(k))) * cgg(11,idx(k))
-            tend%prg_gde(k) = c_cube*t1_subl(k)*diffu(k)*ssati(k)*rvs &
+            tend%prg_gde(k) = c_cube*t1g(k)*diffu(k)*ssg(k)*rvs &
                 * n0_g * (t1_qg_sd*ilamg(k)**cge(10,1) &
                 + t2_qg_sd*vsc2(k)*rhof2(k)*ilamg(k)**cge(11,idx(k)))
             if (tend%prg_gde(k) < 0._wp) then
@@ -4717,10 +4735,10 @@ module module_mp_tempo_main
           endif 
         endif
         if (l_qh(k)) then
-          if (ssati(k) < -eps) then
+          if (ssg(k) < -eps) then
             t2_qg_sd = 0.28_wp*sc3*sqrt(av_g(nrhg)) * cgg(11,nrhg)
             n0_h = nh(k)/ilamh(k)             
-            tend%prh_hde(k) = c_cube*t1_subl(k)*diffu(k)*ssati(k)*rvs &
+            tend%prh_hde(k) = c_cube*t1g(k)*diffu(k)*ssg(k)*rvs &
               * n0_h * (t1_qg_sd*ilamh(k)**cge(10,1) &
               + t2_qg_sd*vsc2(k)*rhof2(k)*ilamh(k)**cge(11,nrhg))
             if (tend%prh_hde(k) < 0._wp) then
