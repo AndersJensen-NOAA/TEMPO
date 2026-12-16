@@ -1327,6 +1327,12 @@ module module_mp_tempo_main
           qca1d(k) = qca1d(k) + qcfracten(k)*dt
         endif
         qia1d(k) = qia1d(k) + qifracten(k)*dt
+
+        ! TEST (restored from 0c1b125): snow present with cloud ice: raise the ice fraction
+        ! toward the snow-based estimate
+        if ((qi1d(k) + qs1d(k) > 1.e-4) .and. (qi1d(k) > 1.e-9) .and. qia1d(k) < 0.9) then
+           qia1d(k) = min(qia1d(k) + max(5.57_wp*(1000._wp*qs1d(k))**(0.78_wp), cf_low), 0.9_wp)
+        endif
       endif
    enddo
 
