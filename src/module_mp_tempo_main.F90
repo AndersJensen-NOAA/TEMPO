@@ -4606,8 +4606,12 @@ module module_mp_tempo_main
              tend%pri_ide(k) = max(tend%pri_ide(k), 0._dp)
           endif
           
+          ! sublimation (here and for snow, graupel and hail) is limited by the grid-mean vapor
+          ! deficit to ice saturation. With cloud fraction, ssati (minimum overlap) can be negative
+          ! while the grid mean is ice supersaturated (rate_max > 0); the limit must then not turn
+          ! sublimation into deposition of the grid-mean vapor excess (min(rate_max, 0))
           if (tend%pri_ide(k) < 0._dp) then
-            tend%pri_ide(k) = max(real(-ri(k)*odt, kind=dp), tend%pri_ide(k), real(rate_max, kind=dp))
+            tend%pri_ide(k) = max(real(-ri(k)*odt, kind=dp), tend%pri_ide(k), real(min(rate_max, 0._wp), kind=dp))
             tend%pni_ide(k) = tend%pri_ide(k)*oxmi
             tend%pni_ide(k) = max(real(-ni(k)*odt, kind=dp), tend%pni_ide(k))
           else
@@ -4689,7 +4693,7 @@ module module_mp_tempo_main
             t2_qs_sd*rhof2(k)*vsc2(k)*smof(k))
           if (tend%prs_sde(k) < 0._dp) then
             tend%prs_sde(k) = max(real(-rs(k)*odt, kind=dp), &
-              tend%prs_sde(k), real(rate_max, kind=dp))
+              tend%prs_sde(k), real(min(rate_max, 0._wp), kind=dp))
           else
             tend%prs_sde(k) = min(tend%prs_sde(k), real(rate_max, kind=dp))
           endif
@@ -4705,7 +4709,7 @@ module module_mp_tempo_main
                 + t2_qg_sd*vsc2(k)*rhof2(k)*ilamg(k)**cge(11,idx(k)))
             if (tend%prg_gde(k) < 0._wp) then
                 tend%prg_gde(k) = max(real(-rg(k)*odt, kind=dp), &
-                  tend%prg_gde(k), real(rate_max, kind=dp))
+                  tend%prg_gde(k), real(min(rate_max, 0._wp), kind=dp))
                 tend%png_gde(k) = tend%prg_gde(k) * ng(k)/rg(k)
             else
                 tend%prg_gde(k) = min(tend%prg_gde(k), real(rate_max, kind=dp))
@@ -4721,7 +4725,7 @@ module module_mp_tempo_main
               + t2_qg_sd*vsc2(k)*rhof2(k)*ilamh(k)**cge(11,nrhg))
             if (tend%prh_hde(k) < 0._wp) then
               tend%prh_hde(k) = max(real(-rh(k)*odt, kind=dp), &
-                tend%prh_hde(k), real(rate_max, kind=dp))
+                tend%prh_hde(k), real(min(rate_max, 0._wp), kind=dp))
             else
               tend%prh_hde(k) = min(tend%prh_hde(k), real(rate_max, kind=dp))
             endif
