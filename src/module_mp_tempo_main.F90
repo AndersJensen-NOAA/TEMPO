@@ -160,6 +160,7 @@ module module_mp_tempo_main
     real(wp), dimension(kts:kte) :: xrx, xnx !! temporary arrays
     real(wp) :: cf_overhang !! ice cloud overhanging clear air below (PC2 eq. 14)
     real(wp), dimension(kts:kte) :: qia_start !! ice fraction before the fall-streak update
+    real(wp), dimension(kts:kte) :: qca_chk, qia_chk, qa_chk0 !! fractions with this step's pending fall-streak and freeze/melt tendencies, for the mid-step checks
     real(wp), dimension(kts:kte) :: frac_before !! liquid fraction before sedimentation
     real(wp) :: frac_inc !! in-place cloud fraction increment
     real(wp), parameter :: fall_streak_shear = 1.5e-4_wp !! assumed wind shear for ice fall streaks \([s^{-1}]\) (PC2)
@@ -1219,7 +1220,8 @@ module module_mp_tempo_main
       ! ice fraction from falling ice (PC2, Wilson et al. 2008, eq. 14 and Table II): the layer the
       ! ice falls from keeps its fraction (fall streaks); the layer below gains fraction where the
       ! falling ice overhangs clear air, O = max(C_f(k+1) - C_f(k), 0) + w_shear*dz/v, as
-      ! dC_f(k) = min(O, 1 - C_f(k)) * min(v*dt/dz, 1), with v the fall speed of the ice above
+      ! dC_f(k) = min(O, 1 - C_f(k)) * min(v*dt/dz, 1), with v the fall speed of the ice above.
+      ! Applied as a tendency (pra_ifs, in qifracten) with the final update
       if (cf_on) then
         qia_start = qia1d
         do k = 1, nz-1
@@ -1227,8 +1229,8 @@ module module_mp_tempo_main
             cf_overhang = max(qia_start(k+1) - qia_start(k), 0._wp) + &
               fall_streak_shear*dz1d(k)/vtri(k+1)
             frac_inc = min(cf_overhang, 1._wp - qia_start(k)) * min(vtri(k+1)*dt/dz1d(k), 1._wp)
-            qia1d(k) = qia1d(k) + frac_inc
             tend%pra_ifs(k) = frac_inc*odt
+            qifracten(k) = qifracten(k) + tend%pra_ifs(k)
           endif
         enddo
       endif
@@ -1272,13 +1274,18 @@ module module_mp_tempo_main
         if (.not. allocated(xncx)) allocate(xncx(nz), source=0._wp)
         xncx = nc1d
       endif 
+      ! the checks see the fractions with this step's pending fall-streak tendency; only their
+      ! own changes (limits) are applied to the fractions here
       call cloud_check_and_update(rho=rho, l_qc=l_qc, qcfrac1d=qca_opt, qc1d=xrx, nc1d=xncx, &
         rc=rc, nc=nc, qcten=qcten, ncten=ncten, ilamc=ilamc, mvd_c=mvd_c, dt=dt, odt=odt)
 
       xrx = qi1d
       xnx = ni1d
-      call ice_check_and_update(rho=rho, l_qi=l_qi, qifrac1d=qia_opt, qi1d=xrx, ni1d=xnx, &
+      qia_chk = qia1d + real(tend%pra_ifs, kind=wp)*dt
+      qa_chk0 = qia_chk
+      call ice_check_and_update(rho=rho, l_qi=l_qi, qifrac1d=qia_chk, qi1d=xrx, ni1d=xnx, &
         ri=ri, ni=ni, qiten=qiten, niten=niten, ilami=ilami, dt=dt, odt=odt)
+      qia1d = qia1d + (qia_chk - qa_chk0)
     endif
       
     ! after sedimentation freeze all cloud water below hgfrz temperature
@@ -1287,21 +1294,32 @@ module module_mp_tempo_main
       call freeze_cloud_melt_ice(temp=temp, rho=rho, ocp=ocp, lvap=lvap, &
         qi1d=qi1d, ni1d=ni1d, qiten=qiten, niten=niten, qc1d=qc1d, nc1d=nc1d, &
         qcten=qcten, ncten=ncten, tten=tten, ncsave=ncsave, dt=dt, odt=odt, &
-        qcfrac1d=qca1d, qifrac1d=qia1d, tend=tend)
+        qcfrac1d=qca1d, qifrac1d=qia1d + real(tend%pra_ifs, kind=wp)*dt, tend=tend)
 
       if (cf_on) then
+        ! the fraction changes from freezing and melting (pra_wfz, pra_iml) are tendencies
+        ! applied with the final update
+        qcfracten = qcfracten + real(tend%pra_iml, kind=wp)
+        qifracten = qifracten + real(tend%pra_wfz, kind=wp)
+
         xrx = qc1d
         if (present(nc1d)) then
           if (.not. allocated(xncx)) allocate(xncx(nz), source=0._wp)
           xncx = nc1d
         endif 
-        call cloud_check_and_update(rho=rho, l_qc=l_qc, qc1d=xrx, nc1d=xncx, qcfrac1d=qca_opt, &
+        qca_chk = qca1d + real(tend%pra_iml, kind=wp)*dt
+        qa_chk0 = qca_chk
+        call cloud_check_and_update(rho=rho, l_qc=l_qc, qc1d=xrx, nc1d=xncx, qcfrac1d=qca_chk, &
           rc=rc, nc=nc, qcten=qcten, ncten=ncten, ilamc=ilamc, mvd_c=mvd_c, dt=dt, odt=odt)
+        qca1d = qca1d + (qca_chk - qa_chk0)
 
         xrx = qi1d
         xnx = ni1d
-        call ice_check_and_update(rho=rho, l_qi=l_qi, qifrac1d=qia_opt, qi1d=xrx, ni1d=xnx, &
+        qia_chk = qia1d + real(tend%pra_ifs + tend%pra_wfz, kind=wp)*dt
+        qa_chk0 = qia_chk
+        call ice_check_and_update(rho=rho, l_qi=l_qi, qifrac1d=qia_chk, qi1d=xrx, ni1d=xnx, &
           ri=ri, ni=ni, qiten=qiten, niten=niten, ilami=ilami, dt=dt, odt=odt)
+        qia1d = qia1d + (qia_chk - qa_chk0)
       endif
     endif 
 
@@ -3612,11 +3630,11 @@ module module_mp_tempo_main
 
     real(wp), intent(in) :: dt, odt
     real(wp), dimension(:), intent(in) :: temp, rho, ocp, lvap, qi1d, ni1d, qc1d
-    real(wp), dimension(:), intent(inout) :: qiten, niten, qcten, ncten, tten, qcfrac1d, &
-      qifrac1d
+    real(wp), dimension(:), intent(inout) :: qiten, niten, qcten, ncten, tten
+    real(wp), dimension(:), intent(in) :: qcfrac1d, qifrac1d !! fractions (with pending fall streaks)
     real(wp), dimension(:), intent(in), optional :: nc1d, ncsave
     type(ty_tend), intent(inout) :: tend
-    real(wp) :: xri, xrc, lfus2, xnc, frac_old
+    real(wp) :: xri, xrc, lfus2, xnc
     integer :: k, nz
 
     nz = size(temp)
@@ -3626,9 +3644,8 @@ module module_mp_tempo_main
       if ((temp(k) > t0) .and. (xri > 0._wp)) then
         qcten(k) = qcten(k) + xri*odt
         ncten(k) = ncten(k) + ni1d(k)*odt
-        frac_old = qcfrac1d(k)
-        qcfrac1d(k) = max(qcfrac1d(k), qifrac1d(k))
-        tend%pra_iml(k) = (qcfrac1d(k) - frac_old)*odt
+        ! the melted ice keeps its area as liquid: C_l -> max(C_l, C_i) (tendency, applied by the caller)
+        tend%pra_iml(k) = max(0._wp, qifrac1d(k) - qcfrac1d(k))*odt
         qiten(k) = qiten(k) - xri*odt
         niten(k) = -ni1d(k)*odt
         tten(k) = tten(k) - lfus*ocp(k)*xri*odt
@@ -3646,9 +3663,8 @@ module module_mp_tempo_main
         endif
         qiten(k) = qiten(k) + xrc*odt
         niten(k) = niten(k) + xnc*odt
-        frac_old = qifrac1d(k)
-        qifrac1d(k) = max(qcfrac1d(k), qifrac1d(k))
-        tend%pra_wfz(k) = (qifrac1d(k) - frac_old)*odt
+        ! the frozen liquid keeps its area as ice: C_i -> max(C_l, C_i) (tendency, applied by the caller)
+        tend%pra_wfz(k) = max(0._wp, qcfrac1d(k) - qifrac1d(k))*odt
         qcten(k) = qcten(k) - xrc*odt
         ncten(k) = ncten(k) - xnc*odt
         tten(k) = tten(k) + lfus2*ocp(k)*xrc*odt
