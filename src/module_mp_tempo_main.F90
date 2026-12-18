@@ -4664,7 +4664,9 @@ module module_mp_tempo_main
           endif
 
           ! rain collecting cloud ice assumes di << dr and vti= ~ 0
-          if (rr(k) >= r_r(1) .and. mvd_r(k) > 4._wp*xdi) then
+          ! with cloud fraction on, only where the ice cloud nearly fills the grid box
+          if (rr(k) >= r_r(1) .and. mvd_r(k) > 4._wp*xdi .and. &
+            (.not. cldfra .or. qifrac1d(k) > 0.95_wp)) then
             lamr = 1._wp/ilamr(k)
             n0_r = nr(k)*org2*lamr**cre(2)
             tend%pri_rci(k) = rhof(k)*t1_qr_qi*ef_ri*ri(k)*n0_r * &
