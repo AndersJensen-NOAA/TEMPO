@@ -48,6 +48,8 @@ module test_tempo_main_suite
         partialMelting_fractionsCorrect), &
       new_unittest("partial_melting returns zero for rain without melting", &
         partialMelting_noMeltingIsZero), &
+      new_unittest("partial_melting fades below where the ice disappears", &
+        partialMelting_fadesBelowIce), &
       new_unittest("enhance_bigg_freezing returns the expected mass and number fractions frozen", &
         enhanceBiggFreezing_fractionsCorrect) &
       ]
@@ -247,22 +249,35 @@ module test_tempo_main_suite
   end subroutine getIceTableIndex_numberIndexCorrect
 
   subroutine partialMelting_fractionsCorrect(error)
-    !! test partial_melting when half of the rain comes from ice melting at level 4 (+1 C): rain
-    !! falls through half of the layer above freezing at level 4, all of level 3 (+2 C, where the
-    !! memory fades faster), and refreezes below
+    !! test partial_melting when half of the rain comes from ice melting at level 4 (+1 C) and the
+    !! ice is still present at levels 3 and 4: the memory is kept in full, and below freezing
     type(error_type), allocatable, intent(out) :: error
     real(wp), dimension(nz_melt) :: recent_melt_fraction, expected
     real(wp), dimension(nz_melt) :: memory
     call setup_tables()
-    call run_partial_melting(0.5_wp, recent_melt_fraction, memory)
-    call check(error, memory(3) < memory(4) .and. memory(4) < 1._wp)
-    if (allocated(error)) return
-    expected = [0.5_wp*memory(4)**0.5_wp*memory(3), 0.5_wp*memory(4)**0.5_wp*memory(3), &
-      0.5_wp*memory(4)**0.5_wp*memory(3), 0.5_wp*memory(4)**0.5_wp, 0._wp, 0._wp]
+    call run_partial_melting(0.5_wp, .true., recent_melt_fraction, memory)
+    expected = [0.5_wp, 0.5_wp, 0.5_wp, 0.5_wp, 0._wp, 0._wp]
     write(*,*) 'recent_melt_fraction=', recent_melt_fraction, ' expected=', expected
     call check(error, maxval(abs(recent_melt_fraction-expected)) < 1.e-5_wp)
     if (allocated(error)) return
   end subroutine partialMelting_fractionsCorrect
+
+
+  subroutine partialMelting_fadesBelowIce(error)
+    !! test partial_melting when the ice has disappeared at level 3 (+2 C): the memory fades there
+    !! with the positive area of the layer, and is kept below freezing
+    type(error_type), allocatable, intent(out) :: error
+    real(wp), dimension(nz_melt) :: recent_melt_fraction, expected
+    real(wp), dimension(nz_melt) :: memory
+    call setup_tables()
+    call run_partial_melting(0.5_wp, .false., recent_melt_fraction, memory)
+    call check(error, memory(3) < 1._wp)
+    if (allocated(error)) return
+    expected = [0.5_wp*memory(3), 0.5_wp*memory(3), 0.5_wp*memory(3), 0.5_wp, 0._wp, 0._wp]
+    write(*,*) 'recent_melt_fraction=', recent_melt_fraction, ' expected=', expected
+    call check(error, maxval(abs(recent_melt_fraction-expected)) < 1.e-5_wp)
+    if (allocated(error)) return
+  end subroutine partialMelting_fadesBelowIce
 
 
   subroutine partialMelting_noMeltingIsZero(error)
@@ -271,7 +286,7 @@ module test_tempo_main_suite
     real(wp), dimension(nz_melt) :: recent_melt_fraction
     real(wp), dimension(nz_melt) :: memory
     call setup_tables()
-    call run_partial_melting(0._wp, recent_melt_fraction, memory)
+    call run_partial_melting(0._wp, .true., recent_melt_fraction, memory)
     call check(error, all(recent_melt_fraction == 0._wp))
     if (allocated(error)) return
   end subroutine partialMelting_noMeltingIsZero
@@ -298,15 +313,16 @@ module test_tempo_main_suite
   end subroutine enhanceBiggFreezing_fractionsCorrect
 
 
-  subroutine run_partial_melting(rain_from_melting, recent_melt_fraction, memory)
+  subroutine run_partial_melting(rain_from_melting, ice_at_3, recent_melt_fraction, memory)
     !! run partial_melting for a column with rain at every level and snow, graupel, and hail
     !! melting at level 4 that together supply a fraction (rain_from_melting) of the rain
     real(wp), intent(in) :: rain_from_melting
+    logical, intent(in) :: ice_at_3 !! snow, graupel, or hail is left at level 3 (above freezing)
     real(wp), dimension(nz_melt), intent(out) :: recent_melt_fraction
     real(wp), dimension(nz_melt), intent(out) :: memory !! memory of melting left after falling through each layer
     real(wp), dimension(nz_melt) :: temp, rhof, dz1d, rr
     real(dp), dimension(nz_melt) :: ilamr
-    logical, dimension(nz_melt) :: l_qr
+    logical, dimension(nz_melt) :: l_qr, l_ice
     type(ty_tend) :: tend
     real(wp) :: vt, melt_rate
     real(dp) :: lamr
@@ -317,6 +333,9 @@ module test_tempo_main_suite
     rr = 2.e-4_wp
     rr(5:6) = (1._wp-rain_from_melting)*rr(4)
     l_qr = .true.
+    l_ice = .false.
+    l_ice(4:) = .true.
+    l_ice(3) = ice_at_3
     lamr = 4000._dp
     ilamr = 1._dp / lamr
     vt = av_r*crg(6)*org3 * lamr**cre(3) * (lamr+fv_r)**(-cre(6))
@@ -331,7 +350,7 @@ module test_tempo_main_suite
     tend%prr_hml(4) = 0.2_dp*melt_rate
 
     call partial_melting(temp=temp, rhof=rhof, dz1d=dz1d, l_qr=l_qr, rr=rr, ilamr=ilamr, &
-      tend=tend, recent_melt_fraction=recent_melt_fraction, dt=20._wp)
+      l_ice=l_ice, tend=tend, recent_melt_fraction=recent_melt_fraction, dt=20._wp)
     deallocate(tend%prr_sml, tend%prr_gml, tend%prr_hml)
   end subroutine run_partial_melting
 

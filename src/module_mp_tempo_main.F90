@@ -648,7 +648,8 @@ module module_mp_tempo_main
       call melting(rhof2, rho, temp, qvsi, tcond, diffu, vsc2, ssati, delqvs, &
         l_qs, rs, smof, smo0, smo1, l_qg, rg, ng, ilamg, idx_bg, l_qh, rh, nh, ilamh, &
         hail_fraction, tempo_cfgs%hailhyperaware_flag, tend, dt, odt)
-      call partial_melting(temp, rhof, dz1d, l_qr, rr, ilamr, tend, recent_melt_fraction, dt)
+      call partial_melting(temp, rhof, dz1d, l_qr, rr, ilamr, l_qs .or. l_qg .or. l_qh, tend, &
+        recent_melt_fraction, dt)
     endif
     if (.not. tempo_cfgs%turn_off_micro_flag) then
       call ice_nucleation(temp=temp, rho=rho, w1d=w1d, qv=qv, qvsi=qvsi, ssati=ssati, ssatw=ssatw, &
@@ -4346,19 +4347,23 @@ module module_mp_tempo_main
   end subroutine rain_snow_rain_graupel
 
 
-  subroutine partial_melting(temp, rhof, dz1d, l_qr, rr, ilamr, tend, recent_melt_fraction, dt)
-    !! partial melting diagnostic: fraction of rain (0-1) from recently melted snow, graupel, and hail
+  subroutine partial_melting(temp, rhof, dz1d, l_qr, rr, ilamr, l_ice, tend, recent_melt_fraction, dt)
+    !! partial melting diagnostic: fraction of rain (0-1) from snow, graupel, and hail that are
+    !! still partially melted
     !!
-    !! rain from the melting rates at every level is added to the rain falling in from above. the
-    !! memory of melting fades with the positive area that rain falls through above freezing,
-    !! g (T-T0)/T dz summed over the layers (faster in warmer air, and independent of the fall
-    !! speed), and is diluted by rain from other processes. there are no assumptions about the
-    !! temperature profile, i.e., any number of melting layers at any height
+    !! rain from the melting rates at every level is added to the rain falling in from above and is
+    !! diluted by rain from other processes. the memory of melting is kept in full while snow,
+    !! graupel, or hail is still present (l_ice). TEMPO moves melted mass to rain at once, so the
+    !! particles are still partially melted for some distance below where the ice disappears: there,
+    !! above freezing, the memory fades with the positive area that rain falls through,
+    !! g (T-T0)/T dz summed over the layers. below freezing it is kept. there are no assumptions
+    !! about the temperature profile, i.e., any number of melting layers at any height
     use module_mp_tempo_params, only : t0, bigg_enh, melt_memory_area
 
     real(wp), intent(in) :: dt
     type(ty_tend), intent(in) :: tend
     logical, dimension(:), intent(in) :: l_qr
+    logical, dimension(:), intent(in) :: l_ice !! snow, graupel, or hail present
     real(wp), dimension(:), intent(in) :: temp, rhof, dz1d, rr
     real(dp), dimension(:), intent(in) :: ilamr
     real(wp), dimension(:), intent(out) :: recent_melt_fraction
@@ -4382,7 +4387,9 @@ module module_mp_tempo_main
       if (l_qr(k)) rain_flux = rr(k)*vtr(k)
 
       memory = 1._wp
-      if (temp(k) > t0) memory = exp(-9.81_wp*(temp(k)-t0)/temp(k)*dz1d(k)/melt_memory_area)
+      if (temp(k) > t0 .and. .not. l_ice(k)) then
+        memory = exp(-9.81_wp*(temp(k)-t0)/temp(k)*dz1d(k)/melt_memory_area)
+      endif
 
       ! rain that melts in this layer spends half as long in it, on average. The rain flux is
       ! carried down the column (rain_flux_above is the total flux leaving the layer above), so
