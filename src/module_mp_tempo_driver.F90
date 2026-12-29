@@ -23,6 +23,7 @@ module module_mp_tempo_driver
     real(wp), dimension(:,:), allocatable :: graupel_liquid_equiv_precip
     real(wp), dimension(:,:), allocatable :: frozen_fraction
     real(wp), dimension(:,:), allocatable :: frz_rain_precip
+    real(wp), dimension(:,:), allocatable :: frz_rain_ice
     real(wp), dimension(:,:), allocatable :: max_hail_diameter_sfc
     real(wp), dimension(:,:), allocatable :: max_hail_diameter_column
     real(wp), dimension(:,:,:), allocatable :: refl10cm
@@ -412,6 +413,7 @@ module module_mp_tempo_driver
       allocate(tempo_diags%graupel_liquid_equiv_precip(its:ite, jts:jte), source=0._wp)
       allocate(tempo_diags%frozen_fraction(its:ite, jts:jte), source=0._wp)
       allocate(tempo_diags%frz_rain_precip(its:ite, jts:jte), source=0._wp)
+      allocate(tempo_diags%frz_rain_ice(its:ite, jts:jte), source=0._wp)
     else
       tempo_diags%rain_precip = 0._wp
       tempo_diags%cloud_precip = 0._wp
@@ -420,6 +422,7 @@ module module_mp_tempo_driver
       tempo_diags%graupel_liquid_equiv_precip = 0._wp
       tempo_diags%frozen_fraction = 0._wp
       tempo_diags%frz_rain_precip = 0._wp
+      tempo_diags%frz_rain_ice = 0._wp
     endif
 
     ! temperature or theta and exner
@@ -504,6 +507,7 @@ module module_mp_tempo_driver
         tempo_diags%graupel_liquid_equiv_precip(i,j) = tempo_main_diags%graupel_liquid_equiv_precip
         tempo_diags%frozen_fraction(i,j) = tempo_main_diags%frozen_fraction
         tempo_diags%frz_rain_precip(i,j) = tempo_main_diags%frz_rain_precip
+        tempo_diags%frz_rain_ice(i,j) = tempo_main_diags%frz_rain_ice
 
         ! 3d diagnostics
         if (allocated(tempo_diags%cloud_number_mixing_ratio) .and. allocated(tempo_main_diags%cloud_number_mixing_ratio)) then

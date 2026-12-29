@@ -38,6 +38,7 @@ module module_mp_tempo_main
     real(wp) :: hail_liquid_equiv_precip = 0._wp
     real(wp) :: frozen_fraction = 0._wp
     real(wp) :: frz_rain_precip = 0._wp
+    real(wp) :: frz_rain_ice = 0._wp !! ice accreted by freezing rain on an elevated horizontal surface (mm)
     real(wp), dimension(:), allocatable :: rain_med_vol_diam
     real(wp), dimension(:), allocatable :: graupel_med_vol_diam
     real(wp), dimension(:), allocatable :: refl10cm
@@ -405,6 +406,7 @@ module module_mp_tempo_main
     tempo_main_diags%graupel_liquid_equiv_precip = 0._wp
     tempo_main_diags%hail_liquid_equiv_precip = 0._wp
     tempo_main_diags%frz_rain_precip = 0._wp
+    tempo_main_diags%frz_rain_ice = 0._wp
   
     ! initialization -----------------------------------------------------------------------------
     do k = 1, nz
@@ -1446,7 +1448,7 @@ module module_mp_tempo_main
     ! freezing rain
     call freezing_rain(temp=temp(1), rain_precip=tempo_main_diags%rain_precip, &
       cloud_precip=tempo_main_diags%cloud_precip, &
-      frz_rain=tempo_main_diags%frz_rain_precip)
+      frz_rain=tempo_main_diags%frz_rain_precip, dt=dt, frz_rain_ice=tempo_main_diags%frz_rain_ice)
 
     if (tempo_cfgs%cloud_number_mixing_ratio_flag) then
       allocate(tempo_main_diags%cloud_number_mixing_ratio(nz), source=nc/rho)

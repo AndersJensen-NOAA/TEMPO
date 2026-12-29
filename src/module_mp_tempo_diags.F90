@@ -446,13 +446,22 @@ module module_mp_tempo_diags
   end subroutine max_hail_diam
 
 
-  subroutine freezing_rain(temp, rain_precip, cloud_precip, frz_rain)
-    !! estimates freezing rain/drizzle accumulation
+  subroutine freezing_rain(temp, rain_precip, cloud_precip, frz_rain, dt, frz_rain_ice)
+    !! estimates freezing rain/drizzle accumulation and, if dt is given, the ice it accretes on an
+    !! elevated horizontal surface from the precipitation-rate part of the Freezing Rain
+    !! Accumulation Model (FRAM): ice-to-liquid ratio = 0.1395 P^-0.541 with P the freezing rain
+    !! rate in inches per hour, eq. 2 of
+    !! [Sanders and Barjenbruch (2016)](https://doi.org/10.1175/WAF-D-15-0118.1).
+    !! the ratio was fit to hourly rates and is applied here to the rate of each time step
     use module_mp_tempo_params, only : t0
 
     real(wp), intent(in) :: temp, rain_precip
     real(wp), intent(in), optional :: cloud_precip
     real(wp), intent(out) :: frz_rain
+    real(wp), intent(in), optional :: dt
+    real(wp), intent(out), optional :: frz_rain_ice
+    real(wp), parameter :: mm_per_inch = 25.4_wp
+    real(wp) :: rate
 
     frz_rain = 0._wp
     if ((temp-t0) < -0.5_wp) then
@@ -461,6 +470,14 @@ module module_mp_tempo_diags
         frz_rain = frz_rain + cloud_precip
       endif 
     endif   
+
+    if (present(frz_rain_ice)) then
+      frz_rain_ice = 0._wp
+      if (present(dt) .and. frz_rain > 0._wp) then
+        rate = frz_rain/mm_per_inch*3600._wp/dt
+        frz_rain_ice = 0.1395_wp*rate**(-0.541_wp)*frz_rain
+      endif
+    endif
   end subroutine freezing_rain
 
 end module module_mp_tempo_diags

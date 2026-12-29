@@ -9,6 +9,7 @@ module test_tempo_main_suite
   use module_mp_tempo_main, only : get_cloud_table_index, get_snow_table_index, &
     get_temperature_table_index, get_rain_table_index, get_graupel_table_index, &
     get_ice_table_index, partial_melting, bigg_enhancement_factor, enhance_bigg_freezing, ty_tend
+  use module_mp_tempo_diags, only : freezing_rain
   implicit none
   private
 
@@ -51,10 +52,35 @@ module test_tempo_main_suite
       new_unittest("partial_melting fades below where the ice disappears", &
         partialMelting_fadesBelowIce), &
       new_unittest("enhance_bigg_freezing returns the expected mass and number fractions frozen", &
-        enhanceBiggFreezing_fractionsCorrect) &
+        enhanceBiggFreezing_fractionsCorrect), &
+      new_unittest("freezing_rain returns the FRAM rain-rate ice accretion", &
+        freezingRain_iceAccretionCorrect) &
       ]
 
   end subroutine collect_tempo_main_suite
+
+
+  subroutine freezingRain_iceAccretionCorrect(error)
+    !! test freezing_rain at 6 mm/h for a 20 s time step: below -0.5 C the ice is 0.1395 P^-0.541
+    !! times the liquid, with P in inches per hour (about 0.30), and there is none at -0.4 C
+    type(error_type), allocatable, intent(out) :: error
+    real(wp) :: frz_rain, frz_rain_ice, liquid, expected
+    liquid = 6._wp*20._wp/3600._wp
+    expected = 0.1395_wp*(6._wp/25.4_wp)**(-0.541_wp)*liquid
+    call freezing_rain(temp=t0-2._wp, rain_precip=liquid, frz_rain=frz_rain, dt=20._wp, &
+      frz_rain_ice=frz_rain_ice)
+    write(*,*) 'frz_rain=', frz_rain, ' frz_rain_ice=', frz_rain_ice, ' expected=', expected
+    call check(error, abs(frz_rain-liquid) < 1.e-6_wp*liquid)
+    if (allocated(error)) return
+    call check(error, abs(frz_rain_ice-expected) < 1.e-5_wp*expected)
+    if (allocated(error)) return
+    call check(error, abs(frz_rain_ice/liquid-0.305_wp) < 0.005_wp)
+    if (allocated(error)) return
+    call freezing_rain(temp=t0-0.4_wp, rain_precip=liquid, frz_rain=frz_rain, dt=20._wp, &
+      frz_rain_ice=frz_rain_ice)
+    call check(error, frz_rain == 0._wp .and. frz_rain_ice == 0._wp)
+    if (allocated(error)) return
+  end subroutine freezingRain_iceAccretionCorrect
 
 
   subroutine setup_tables()
