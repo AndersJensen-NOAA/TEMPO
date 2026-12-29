@@ -1047,55 +1047,69 @@ module tests
   subroutine test_spp_perturbations(dt)
     !! stochastically perturbed parameters (SPP)
     !!
-    !! runs the MPAS column (aerosol-aware, one-moment graupel) with all processes on:
+    !! runs the MPAS column (aerosol-aware) with all processes on, with one-moment graupel and
+    !! with hail-aware (two-moment) graupel:
     !!   - with no pattern, and with a pattern but all spp options off: results must be bit-identical
     !!   - with each spp option on its own (pattern = 0.5, cutoff magnitude 1.5): results must change
     use module_mp_tempo_params, only : wp, sp, dp
 
     real(wp), intent(in) :: dt
-    integer, parameter :: nz = 59, ncase = 5
+    integer, parameter :: nz = 59, ncase = 8
     real(wp), parameter :: pattern = 0.5_wp
-    character(len=24), dimension(ncase), parameter :: case_name = [character(len=24) :: &
-      'no pattern', 'pattern, options off', 'graupel intercept (1)', 'cloud shape (2)', 'nucleation (4)']
-    real(wp), dimension(nz, ncase) :: qv, qc, qr, qi, qs, qg, nc, t
+    character(len=36), dimension(ncase), parameter :: case_name = [character(len=36) :: &
+      'no pattern', 'pattern, options off', 'graupel intercept (1)', 'cloud shape (2)', &
+      'nucleation (4)', 'hail-aware: no pattern', 'hail-aware: pattern, options off', &
+      'hail-aware: graupel intercept (1)']
+    real(wp), dimension(nz, ncase) :: qv, qc, qr, qi, qs, qg, nc, t, ng
     real(wp), dimension(ncase) :: precip
     type(ty_tempo_cfgs) :: cfg
-    integer :: n, n_diff
-    logical :: failed
+    integer :: n, n_diff, n_ref
+    logical :: failed, hail_aware
 
     failed = .false.
     do n = 1, ncase
       cfg = ty_tempo_cfgs()
       cfg%turn_off_micro_flag = .false.
+      hail_aware = n >= 6
       ! one-moment graupel (ng and qb not passed), so no hail splitting
-      cfg%hailhyperaware_flag = .false.
+      if (.not. hail_aware) cfg%hailhyperaware_flag = .false.
       select case (n)
-      case (3)
+      case (3, 8)
         call cfg%set_spp_options(1, spp_amplitude=0.5_wp, spp_stddev_cutoff=3._wp)
       case (4)
         call cfg%set_spp_options(2, spp_amplitude=0.5_wp, spp_stddev_cutoff=3._wp)
       case (5)
         call cfg%set_spp_options(4, spp_amplitude=0.5_wp, spp_stddev_cutoff=3._wp)
       end select
-      call run_spp_column(cfg, dt, n > 1, pattern, qv(:,n), qc(:,n), qr(:,n), qi(:,n), &
-        qs(:,n), qg(:,n), nc(:,n), t(:,n), precip(n))
+      call run_spp_column(cfg, dt, n /= 1 .and. n /= 6, pattern, qv(:,n), qc(:,n), qr(:,n), qi(:,n), &
+        qs(:,n), qg(:,n), nc(:,n), t(:,n), precip(n), hail_aware=hail_aware, ng_out=ng(:,n))
     enddo
 
     do n = 2, ncase
-      n_diff = count(qv(:,n) /= qv(:,1)) + count(qc(:,n) /= qc(:,1)) + count(qr(:,n) /= qr(:,1)) + &
-        count(qi(:,n) /= qi(:,1)) + count(qs(:,n) /= qs(:,1)) + count(qg(:,n) /= qg(:,1)) + &
-        count(nc(:,n) /= nc(:,1)) + count(t(:,n) /= t(:,1))
-      write(*,'(A,A24,A,I5,A,ES11.4,A,ES11.4)') 'test_spp_perturbations() --- ', case_name(n), &
-        '  values changed = ', n_diff, '  precip = ', precip(n), '  (no pattern ', precip(1)
-      if (n == 2 .and. n_diff /= 0) failed = .true.
-      if (n > 2 .and. n_diff == 0) failed = .true.
+      if (n == 6) cycle
+      n_ref = 1
+      if (n > 6) n_ref = 6
+      n_diff = count(qv(:,n) /= qv(:,n_ref)) + count(qc(:,n) /= qc(:,n_ref)) + count(qr(:,n) /= qr(:,n_ref)) + &
+        count(qi(:,n) /= qi(:,n_ref)) + count(qs(:,n) /= qs(:,n_ref)) + count(qg(:,n) /= qg(:,n_ref)) + &
+        count(nc(:,n) /= nc(:,n_ref)) + count(t(:,n) /= t(:,n_ref)) + count(ng(:,n) /= ng(:,n_ref))
+      write(*,'(A,A36,A,I5,A,ES11.4,A,ES11.4)') 'test_spp_perturbations() --- ', case_name(n), &
+        '  values changed = ', n_diff, '  precip = ', precip(n), '  (no pattern ', precip(n_ref)
+      if ((n == 2 .or. n == 7) .and. n_diff /= 0) failed = .true.
+      if (n /= 2 .and. n /= 7 .and. n_diff == 0) failed = .true.
     enddo
+
+    ! hail-aware: the perturbation acts on the size distribution, not the prognostic number;
+    ! the column graupel number must stay positive and finite
+    write(*,'(A,ES11.4,A,ES11.4)') 'test_spp_perturbations() --- hail-aware column graupel number (kg-1 summed) = ', &
+      sum(ng(:,8)), '  (no pattern ', sum(ng(:,6))
+    if (any(ng(:,8) < 0._wp) .or. .not. (sum(ng(:,8)) < huge(1._wp))) failed = .true.
     if (failed) error stop 'spp perturbations test failed'
   end subroutine test_spp_perturbations
 
   subroutine run_spp_column(cfg, dt, use_pattern, pattern, qv_out, qc_out, qr_out, qi_out, &
-    qs_out, qg_out, nc_out, t_out, precip_sum)
-    !! runs the MPAS test column for 1200 s, optionally passing a uniform spp pattern
+    qs_out, qg_out, nc_out, t_out, precip_sum, hail_aware, ng_out)
+    !! runs the MPAS test column for 1200 s, optionally passing an spp pattern, with one-moment
+    !! graupel or, with hail_aware, with graupel number and volume
     use module_mp_tempo_params, only : wp, sp, dp
 
     type(ty_tempo_cfgs), intent(in) :: cfg
@@ -1103,12 +1117,14 @@ module tests
     logical, intent(in) :: use_pattern
     real(wp), dimension(:), intent(out) :: qv_out, qc_out, qr_out, qi_out, qs_out, qg_out, nc_out, t_out
     real(wp), intent(out) :: precip_sum
+    logical, intent(in) :: hail_aware
+    real(wp), dimension(:), intent(out) :: ng_out
     integer, parameter :: nz = 59
     integer, parameter :: ids = 1, ide = 1, ims = 1, ime = 1, its = 1, ite = 1
     integer, parameter :: jds = 1, jde = 1, jms = 1, jme = 1, jts = 1, jte = 1
     integer, parameter :: kds = 1, kde = nz, kms = 1, kme = nz, kts = 1, kte = nz
     real(wp), dimension(its:ite, kts:kte, jts:jte) :: qv, t, th, pii, p, w, dz, &
-      qc, qr, qi, qs, qg, ni, nr, nc, nwfa, nifa
+      qc, qr, qi, qs, qg, ni, nr, nc, nwfa, nifa, ng, qb
     real(wp), dimension(ims:ime, kms:kme, jms:jme) :: spp_pattern
     real(wp), dimension(nz) :: klevs_in, qv_in, qc_in, qr_in, qi_in, qs_in, &
       qg_in, ni_in, nr_in, nc_in, nwfa_in, nifa_in, theta_in, ng_in, volg_in, &
@@ -1141,6 +1157,8 @@ module tests
     qg(1,:,1) = qg_in
     nwfa(1,:,1) = nwfa_in
     nifa(1,:,1) = nifa_in
+    ng(1,:,1) = ng_in
+    qb(1,:,1) = volg_in * 1000. ! convert meters^3 -> liters
     ! host-style 3D pattern: the pattern value at the lowest level, tapered to zero above
     ! (TEMPO uses only the lowest level, so the taper must not change the result)
     do k = 1, nz
@@ -1149,7 +1167,23 @@ module tests
 
     precip_sum = 0._wp
     do itimestep = 1, int(integration_time/dt)
-      if (use_pattern) then
+      if (hail_aware .and. use_pattern) then
+        call tempo_run(tempo_cfgs=cfg, itimestep=itimestep, dt=dt, &
+                       ids=ids, ide=ide, ims=ims, ime=ime, its=its, ite=ite, &
+                       jds=jds, jde=jde, jms=jms, jme=jme, jts=jts, jte=jte, &
+                       kds=kds, kde=kde, kms=kms, kme=kme, kts=kts, kte=kte, &
+                       t=t, p=p, w=w, dz=dz, qv=qv, th=th, pii=pii, &
+                       qc=qc, nc=nc, qr=qr, qi=qi, qs=qs, qg=qg, ni=ni, nr=nr, ng=ng, qb=qb, &
+                       nwfa=nwfa, nifa=nifa, spp_pattern=spp_pattern, tempo_diags=diags)
+      elseif (hail_aware) then
+        call tempo_run(tempo_cfgs=cfg, itimestep=itimestep, dt=dt, &
+                       ids=ids, ide=ide, ims=ims, ime=ime, its=its, ite=ite, &
+                       jds=jds, jde=jde, jms=jms, jme=jme, jts=jts, jte=jte, &
+                       kds=kds, kde=kde, kms=kms, kme=kme, kts=kts, kte=kte, &
+                       t=t, p=p, w=w, dz=dz, qv=qv, th=th, pii=pii, &
+                       qc=qc, nc=nc, qr=qr, qi=qi, qs=qs, qg=qg, ni=ni, nr=nr, ng=ng, qb=qb, &
+                       nwfa=nwfa, nifa=nifa, tempo_diags=diags)
+      elseif (use_pattern) then
         call tempo_run(tempo_cfgs=cfg, itimestep=itimestep, dt=dt, &
                        ids=ids, ide=ide, ims=ims, ime=ime, its=its, ite=ite, &
                        jds=jds, jde=jde, jms=jms, jme=jme, jts=jts, jte=jte, &
@@ -1172,6 +1206,8 @@ module tests
 
     qv_out = qv(1,:,1); qc_out = qc(1,:,1); qr_out = qr(1,:,1); qi_out = qi(1,:,1)
     qs_out = qs(1,:,1); qg_out = qg(1,:,1); nc_out = nc(1,:,1); t_out = t(1,:,1)
+    ng_out = 0._wp
+    if (hail_aware) ng_out = ng(1,:,1)
   end subroutine run_spp_column
 
 end module tests

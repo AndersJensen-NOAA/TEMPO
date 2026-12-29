@@ -39,7 +39,7 @@ module module_mp_tempo_cfgs
 
     ! stochastically perturbed parameters (SPP); each column is perturbed by one value of a
     ! random pattern supplied by the host model (spp_pattern in tempo_run)
-    logical :: spp_graupel_intercept_flag = .false. !! perturb the one-moment graupel intercept parameter (log10 N0 += pattern)
+    logical :: spp_graupel_intercept_flag = .false. !! perturb the graupel intercept parameter (log10 N0 += pattern); for hail-aware graupel the size distribution is perturbed the same way at fixed mass, without changing the prognostic number
     logical :: spp_cloud_shape_flag = .false. !! perturb the cloud droplet gamma shape parameter (nu_c += nint(2 * pattern))
     logical :: spp_nucleation_flag = .false. !! perturb droplet activation and dust ice nucleation (aerosol-aware only)
     real(wp) :: spp_pattern_max = 0._wp !! largest magnitude of the SPP pattern (perturbation amplitude * standard deviation cutoff)
@@ -52,7 +52,7 @@ module module_mp_tempo_cfgs
 
   ! perturbations applied to one column, computed from the SPP pattern value for that column
   type :: ty_tempo_spp
-    real(wp) :: graupel_log10_n0_offset = 0._wp !! added to log10 of the one-moment graupel intercept parameter
+    real(wp) :: graupel_log10_n0_offset = 0._wp !! added to log10 of the graupel intercept parameter (one-moment and hail-aware graupel)
     integer :: cloud_shape_offset = 0 !! added to the cloud droplet gamma shape parameter nu_c (kept within 2-15)
     real(wp) :: nucleation_offset = 0._wp !! >= 0; added to w for droplet activation [m s-1] and scales dust ice nuclei by (1 + 50 * offset)
   end type

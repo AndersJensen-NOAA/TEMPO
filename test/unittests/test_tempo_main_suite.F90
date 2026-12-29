@@ -7,7 +7,7 @@ module test_tempo_main_suite
     initialize_graupel_vars, initialize_parameters, initialize_bins_for_tables
   use module_mp_tempo_main, only : get_cloud_table_index, get_snow_table_index, &
     get_temperature_table_index, get_rain_table_index, get_graupel_table_index, &
-    get_ice_table_index
+    get_ice_table_index, graupel_check_and_update
   implicit none
   private
 
@@ -40,7 +40,11 @@ module test_tempo_main_suite
       new_unittest("get_ice_table_index(ri=1.2345e-6) returns index where ri is between r_i(index) and r_i(index+1)", &
         getIceTableIndex_massIndexCorrect), &
       new_unittest("get_ice_table_index(ni=100000.) returns index where ni is between nt_i(index) and nt_i(index+1)", &
-        getIceTableIndex_numberIndexCorrect) &
+        getIceTableIndex_numberIndexCorrect), &
+      new_unittest("graupel_check_and_update perturbs the hail-aware graupel size distribution at fixed mass without changing the prognostic number", &
+        graupelCheckAndUpdate_sppHailAware), &
+      new_unittest("graupel_check_and_update perturbs the one-moment graupel intercept and returns the diagnosed number as ng_state", &
+        graupelCheckAndUpdate_sppOneMoment) &
       ]
 
   end subroutine collect_tempo_main_suite
@@ -236,5 +240,106 @@ module test_tempo_main_suite
     call check(error, (number >= nt_i(idx_i1) .and. number <= nt_i(idx_i1+1)))
     if (allocated(error)) return
   end subroutine getIceTableIndex_numberIndexCorrect
+
+  subroutine graupelCheckAndUpdate_sppHailAware(error)
+    !! a log10 intercept offset p at fixed mass scales the slope by 10**(p/(bm_g+1)) and the
+    !! distribution number by 10**(p*bm_g/(bm_g+1)); the prognostic number ng1d and the
+    !! returned ng_state are those without the offset; large offsets stay within the size limits
+    use module_mp_tempo_params, only : d0r
+    type(error_type), allocatable, intent(out) :: error
+    integer, parameter :: nz = 3
+    real(wp), parameter :: offset = 0.4_wp, rel_tol = 1.e-5_wp
+    real(wp), dimension(nz) :: rho, qgten, ngten, qbten
+    real(wp), dimension(nz) :: qg_a, ng1d_a, qb_a, rg_a, ng_a, rb_a, mvd_a, state_a
+    real(wp), dimension(nz) :: qg_b, ng1d_b, qb_b, rg_b, ng_b, rb_b, mvd_b, state_b
+    real(wp), dimension(nz) :: qg_in, ng1d_in, qb_in
+    real(dp), dimension(nz) :: ilamg_a, ilamg_b
+    logical, dimension(nz) :: l_qg
+    integer, dimension(nz) :: idx
+    real(wp) :: dt, odt, expected
+    integer :: k
+
+    call setup_tables()
+    dt = 20._wp
+    odt = 1._wp / dt
+    rho = [1.1_wp, 0.9_wp, 0.6_wp]
+    qg_in = [1.e-3_wp, 2.e-4_wp, 5.e-4_wp]   ! kg kg-1
+    ng1d_in = [800._wp, 3000._wp, 300._wp]   ! kg-1
+    qb_in = qg_in*1000._wp/500._wp           ! L kg-1, density 500 kg m-3
+    qg_a = qg_in; ng1d_a = ng1d_in; qb_a = qb_in
+    qg_b = qg_in; ng1d_b = ng1d_in; qb_b = qb_in
+
+    ! without and with the offset
+    qgten = 0._wp; ngten = 0._wp; qbten = 0._wp
+    call graupel_check_and_update(rho, l_qg, qg_a, ng1d_a, qb_a, rg_a, ng_a, rb_a, idx, &
+      qgten, ngten, qbten, ilamg_a, mvd_a, dt, odt, log10_n0_offset=0._wp, ng_state=state_a)
+    qgten = 0._wp; ngten = 0._wp; qbten = 0._wp
+    call graupel_check_and_update(rho, l_qg, qg_b, ng1d_b, qb_b, rg_b, ng_b, rb_b, idx, &
+      qgten, ngten, qbten, ilamg_b, mvd_b, dt, odt, log10_n0_offset=offset, ng_state=state_b)
+
+    do k = 1, nz
+      write(*,'(A,I2,A,ES11.4,A,ES11.4,A,ES11.4,A,ES11.4)') ' level ', k, ' mvd (mm) = ', mvd_a(k)*1.e3_wp, &
+        ' -> ', mvd_b(k)*1.e3_wp, '  ng (m-3) = ', ng_a(k), ' -> ', ng_b(k)
+      ! prognostic variables and mass are unchanged
+      call check(error, ng1d_b(k) == ng1d_a(k) .and. qg_b(k) == qg_a(k) .and. qb_b(k) == qb_a(k))
+      if (allocated(error)) return
+      call check(error, rg_b(k) == rg_a(k))
+      if (allocated(error)) return
+      ! ng_state is the unperturbed number
+      call check(error, state_b(k) == ng_a(k) .and. state_a(k) == ng_a(k))
+      if (allocated(error)) return
+      ! slope and number follow the intercept at fixed mass
+      expected = 10._wp**(offset/(bm_g+1._wp))
+      call check(error, abs(real(ilamg_a(k)/ilamg_b(k), wp)/expected - 1._wp) < rel_tol)
+      if (allocated(error)) return
+      expected = 10._wp**(offset*bm_g/(bm_g+1._wp))
+      call check(error, abs((ng_b(k)/ng_a(k))/expected - 1._wp) < rel_tol)
+      if (allocated(error)) return
+    enddo
+
+    ! a large offset is limited to the graupel size limits
+    qg_b = qg_in; ng1d_b = ng1d_in; qb_b = qb_in
+    qgten = 0._wp; ngten = 0._wp; qbten = 0._wp
+    call graupel_check_and_update(rho, l_qg, qg_b, ng1d_b, qb_b, rg_b, ng_b, rb_b, idx, &
+      qgten, ngten, qbten, ilamg_b, mvd_b, dt, odt, log10_n0_offset=8._wp, ng_state=state_b)
+    do k = 1, nz
+      call check(error, mvd_b(k) >= d0r*(1._wp-rel_tol) .and. mvd_b(k) <= 25.4e-3_wp*(1._wp+rel_tol))
+      if (allocated(error)) return
+      call check(error, ng1d_b(k) == ng1d_a(k))
+      if (allocated(error)) return
+    enddo
+  end subroutine graupelCheckAndUpdate_sppHailAware
+
+
+  subroutine graupelCheckAndUpdate_sppOneMoment(error)
+    !! for one-moment graupel the offset raises the diagnosed intercept, so the diagnosed
+    !! number increases by 10**(p*bm_g/(bm_g+1)) (away from the intercept limits), and
+    !! ng_state equals the diagnosed number
+    type(error_type), allocatable, intent(out) :: error
+    integer, parameter :: nz = 1
+    real(wp), parameter :: offset = 0.3_wp, rel_tol = 1.e-5_wp
+    real(wp), dimension(nz) :: rho, qg, qgten, ngten, qbten, rg, ng_a, ng_b, rb, mvd, state
+    real(dp), dimension(nz) :: ilamg
+    logical, dimension(nz) :: l_qg
+    integer, dimension(nz) :: idx
+
+    call setup_tables()
+    rho = 1._wp
+    qg = 1.e-4_wp
+    qgten = 0._wp; ngten = 0._wp; qbten = 0._wp
+    call graupel_check_and_update(rho, l_qg, qg, rg=rg, ng=ng_a, rb=rb, idx=idx, &
+      qgten=qgten, ngten=ngten, qbten=qbten, ilamg=ilamg, mvd_g=mvd, dt=20._wp, odt=0.05_wp, &
+      ng_state=state)
+    call check(error, state(1) == ng_a(1))
+    if (allocated(error)) return
+    qg = 1.e-4_wp
+    call graupel_check_and_update(rho, l_qg, qg, rg=rg, ng=ng_b, rb=rb, idx=idx, &
+      qgten=qgten, ngten=ngten, qbten=qbten, ilamg=ilamg, mvd_g=mvd, dt=20._wp, odt=0.05_wp, &
+      log10_n0_offset=offset, ng_state=state)
+    call check(error, state(1) == ng_b(1))
+    if (allocated(error)) return
+    call check(error, abs((ng_b(1)/ng_a(1))/10._wp**(offset*bm_g/(bm_g+1._wp)) - 1._wp) < rel_tol)
+    if (allocated(error)) return
+  end subroutine graupelCheckAndUpdate_sppOneMoment
 
 end module test_tempo_main_suite

@@ -23,7 +23,7 @@ module module_mp_tempo_main
 #ifdef unit_testing
   public :: get_cloud_table_index, get_snow_table_index, &
     get_temperature_table_index, get_rain_table_index, &
-    get_graupel_table_index, get_ice_table_index
+    get_graupel_table_index, get_ice_table_index, graupel_check_and_update
 #endif
  
   type :: ty_tempo_main_diags
@@ -136,6 +136,7 @@ module module_mp_tempo_main
  
     real(wp), dimension(kts:kte) :: rc, ri, rr, rs, rg, rb, rh, qh1d !! local microphysical variables
     real(wp), dimension(kts:kte) :: ni, nr, nc, ng, nh, nwfa, nifa !! local microphysics variables
+    real(wp), dimension(kts:kte) :: ng_state !! graupel number concentration without the stochastic (SPP) size distribution perturbation
 
     real(dp), dimension(kts:kte) :: ilamc, ilami, ilamr, ilamg, ilamh !! inverse lambda
     real(wp), dimension(kts:kte) :: mvd_r, mvd_c, mvd_g !! median volume diameter
@@ -426,7 +427,7 @@ module module_mp_tempo_main
     call graupel_check_and_update(rho=rho, l_qg=l_qg, qg1d=qg1d, ng1d=ng1d, &
       qb1d=qb1d, rg=rg, ng=ng, rb=rb, idx=idx_bg, qgten=qgten, ngten=ngten, &
       qbten=qbten, ilamg=ilamg, mvd_g=mvd_g, dt=dt, odt=odt, &
-      log10_n0_offset=pert%graupel_log10_n0_offset)
+      log10_n0_offset=pert%graupel_log10_n0_offset, ng_state=ng_state)
 
     call thermo_vars(qv, temp, pres, rho, rhof, rhof2, qvs, delqvs, qvsi, &
       satw, sati, ssatw, ssati, diffu, visco, vsc2, ocp, lvap, tcond, lvt2, &
@@ -461,7 +462,7 @@ module module_mp_tempo_main
       call graupel_check_and_update(rho=rho, l_qg=l_qg, qg1d=qg1d, ng1d=ng1d, &
         qb1d=qb1d, rg=rg, ng=ng, rb=rb, idx=idx_bg, qgten=qgten, ngten=ngten, &
         qbten=qbten, ilamg=ilamg, mvd_g=mvd_g, dt=dt, odt=odt, &
-      log10_n0_offset=pert%graupel_log10_n0_offset)
+      log10_n0_offset=pert%graupel_log10_n0_offset, ng_state=ng_state)
     endif
 
     ! re-zero tendencies after initial check zero tendencies
@@ -525,7 +526,7 @@ module module_mp_tempo_main
       l_qh=l_qh, rh=rh, idx=idx_bg, tend=tend, odt=odt)
 
     call sum_tendencies(rho, temp, idx_bg, lvap, ocp, tend, tten, qvten, qcten, &
-      ncten, qiten, niten, qsten, qrten, nrten, qgten, ngten, qbten, qhten)
+      ncten, qiten, niten, qsten, qrten, nrten, qgten, ngten, qbten, qhten, ng, ng_state)
 
     ! rho stays the entry density for sedimentation; rhon is for fall speeds and ventilation
     ! update after tendencies applied ------------------------------------------------------------
@@ -592,7 +593,7 @@ module module_mp_tempo_main
     call graupel_check_and_update(rho=rho, l_qg=l_qg, qg1d=xrx, ng1d=xngx, &
       qb1d=xqbx, rg=rg, ng=ng, rb=rb, idx=idx_bg, qgten=qgten, ngten=ngten, &
       qbten=qbten, ilamg=ilamg, mvd_g=mvd_g, dt=dt, odt=odt, &
-      log10_n0_offset=pert%graupel_log10_n0_offset)
+      log10_n0_offset=pert%graupel_log10_n0_offset, ng_state=ng_state)
 
     xrx = qh1d
     call hail_check_and_update(rho, l_qh, xrx, rh, nh, qhten, ilamh, dt, odt)
@@ -721,7 +722,7 @@ module module_mp_tempo_main
           call semilagrangian_sedimentation(dz1d=dz1d, rho=rho, xr=rg, xten=qgten, &
             vt=vtrg, steps=substeps_sedi, limit=r1, precip=tempo_main_diags%graupel_liquid_equiv_precip, &
             dt=dt, odt=odt)
-           call semilagrangian_sedimentation(dz1d=dz1d, rho=rho, xr=ng, xten=ngten, &
+           call semilagrangian_sedimentation(dz1d=dz1d, rho=rho, xr=ng_state, xten=ngten, &
             vt=vtng, steps=substeps_sedi, limit=r2, dt=dt, odt=odt)
           call semilagrangian_sedimentation(dz1d=dz1d, rho=rho, xr=rb, xten=qbten, &
             vt=vtrg, steps=substeps_sedi, limit=meters3_to_liters*r1/rho_g(nrhg), dt=dt, odt=odt)
@@ -737,7 +738,7 @@ module module_mp_tempo_main
           call graupel_check_and_update(rho=rho, l_qg=l_qg, qg1d=xrx, ng1d=xngx, &
             qb1d=xqbx, rg=rg, ng=ng, rb=rb, idx=idx_bg, qgten=qgten, ngten=ngten, &
             qbten=qbten, ilamg=ilamg, mvd_g=mvd_g, dt=dt, odt=odt, &
-      log10_n0_offset=pert%graupel_log10_n0_offset)
+      log10_n0_offset=pert%graupel_log10_n0_offset, ng_state=ng_state)
           call graupel_fallspeed(rhof=rhof, rho=rho, visco=visco, &
             l_qg=l_qg, rg=rg, rb=rb, qb1d=qb1d, idx=idx_bg, ilamg=ilamg, dz1d=dz1d, &
             vt=vtrg, vtn=vtng, dt=dt)
@@ -746,7 +747,7 @@ module module_mp_tempo_main
         do n = 1, substeps_sedi
           call sedimentation(xr=rg, vt=vtrg, dz1d=dz1d, rho=rho, xten=qgten, limit=r1, &
             steps=substeps_sedi, ktop_sedi=ktop_sedi, precip=tempo_main_diags%graupel_liquid_equiv_precip, dt=dt)
-          call sedimentation(xr=ng, vt=vtng, dz1d=dz1d, rho=rho, xten=ngten, limit=r2, &
+          call sedimentation(xr=ng_state, vt=vtng, dz1d=dz1d, rho=rho, xten=ngten, limit=r2, &
             steps=substeps_sedi, ktop_sedi=ktop_sedi, dt=dt)
           call sedimentation(xr=rb, vt=vtrg, dz1d=dz1d, rho=rho, xten=qbten, &
             limit=meters3_to_liters*r1/rho_g(nrhg), steps=substeps_sedi, ktop_sedi=ktop_sedi, dt=dt)
@@ -894,7 +895,7 @@ module module_mp_tempo_main
     call graupel_check_and_update(rho=rho, l_qg=l_qg, qg1d=qg1d, ng1d=ng1d, &
       qb1d=qb1d, rg=rg, ng=ng, rb=rb, idx=idx_bg, qgten=qgten, ngten=ngten, &
       qbten=qbten, ilamg=ilamg, mvd_g=mvd_g, dt=dt, odt=odt, &
-      log10_n0_offset=pert%graupel_log10_n0_offset)
+      log10_n0_offset=pert%graupel_log10_n0_offset, ng_state=ng_state)
 
     call hail_check_and_update(rho, l_qh, qh1d, rh, nh, qhten, ilamh, dt, odt)
       
@@ -959,7 +960,7 @@ module module_mp_tempo_main
     call graupel_check_and_update(rho=rho, l_qg=l_qg, qg1d=qg1d, ng1d=ng1d, &
       qb1d=qb1d, rg=rg, ng=ng, rb=rb, idx=idx_bg, qgten=qgten, ngten=ngten, &
       qbten=qbten, ilamg=ilamg, mvd_g=mvd_g, dt=dt, odt=odt, &
-      log10_n0_offset=pert%graupel_log10_n0_offset)
+      log10_n0_offset=pert%graupel_log10_n0_offset, ng_state=ng_state)
 
     ! max hail diameter
     if (tempo_cfgs%max_hail_diameter_flag) then
@@ -1351,8 +1352,18 @@ module module_mp_tempo_main
 
 
   subroutine graupel_check_and_update(rho, l_qg, qg1d, ng1d, qb1d, rg, ng, rb, &
-      idx, qgten, ngten, qbten, ilamg, mvd_g, dt, odt, log10_n0_offset)
+      idx, qgten, ngten, qbten, ilamg, mvd_g, dt, odt, log10_n0_offset, ng_state)
     !! computes graupel contents, ilamg, and mvd_g and checks bounds
+    !!
+    !! log10_n0_offset is the stochastic (SPP) perturbation to log10 of the graupel intercept
+    !! parameter, as in Thompson microphysics. For one-moment graupel it is added to the
+    !! diagnosed intercept. For hail-aware (two-moment) graupel the size distribution is
+    !! perturbed the same way at fixed mass: the intercept increases by 10**offset, so the
+    !! slope increases by 10**(offset/(bm_g+1)) and the number in the distribution by
+    !! 10**(offset*bm_g/(bm_g+1)). Only the distribution used for process rates, fall speeds and
+    !! diagnostics (ng, ilamg, mvd_g) is perturbed; the prognostic number ng1d is not, and
+    !! ng_state returns the unperturbed number concentration for the uses that act on the
+    !! prognostic number (number sedimentation and number sinks)
     use module_mp_tempo_params, only : r1, r2, nrhg, rho_g, mu_g, &
       am_g, bm_g, ogg3, cgg, ogg2, obmg, d0r, idx_bg1, gonv_max, &
       gonv_min, oge1, ogg1, d0g, meters3_to_liters
@@ -1361,14 +1372,20 @@ module module_mp_tempo_main
     real(wp), dimension(:), intent(in) :: rho
     real(wp), dimension(:), intent(inout) :: qg1d, qgten, rg, ng, rb, ngten, qbten
     real(wp), dimension(:), intent(inout), optional :: ng1d, qb1d
-    real(wp), intent(in), optional :: log10_n0_offset !! stochastic perturbation to log10 of the one-moment graupel intercept
+    real(wp), intent(in), optional :: log10_n0_offset !! stochastic perturbation to log10 of the graupel intercept
+    real(wp), dimension(:), intent(out), optional :: ng_state !! unperturbed graupel number concentration \([m^{-3}]\)
     real(dp), dimension(:), intent(out) :: ilamg
     real(wp), dimension(:), intent(out) :: mvd_g
     logical, dimension(:), intent(inout) :: l_qg
     integer, dimension(:), intent(inout) :: idx
     integer :: k, nz
-    real(dp) :: lamg, ygra1, zans1, n0_exp, lam_exp
+    real(dp) :: lamg, ygra1, zans1, n0_exp, lam_exp, lam_factor
+    real(dp) :: lamg_min, lamg_max
     logical :: hit_limit
+
+    ! slope limits from the median volume diameter limits used for two-moment graupel
+    lamg_min = (3.0_dp + mu_g + 0.672_dp) / 25.4e-3_dp
+    lamg_max = (3.0_dp + mu_g + 0.672_dp) / d0r
 
     nz = size(qg1d)
     do k = 1, nz
@@ -1415,6 +1432,19 @@ module module_mp_tempo_main
           qb1d(k) = min(max(qg1d(k)*meters3_to_liters/rho_g(nrhg), &
             qb1d(k)+qbten(k)*dt), meters3_to_liters*qg1d(k)/rho_g(1))
           idx(k) = max(1, min(nint(10._wp*qg1d(k)/qb1d(k))+1, nrhg))
+          if (present(ng_state)) ng_state(k) = ng(k)
+
+          ! stochastic perturbation of the size distribution at fixed mass (prognostic
+          ! number unchanged); the slope follows the intercept as in the one-moment case,
+          ! within the same median volume diameter limits
+          if (present(log10_n0_offset)) then
+            if (log10_n0_offset /= 0._wp) then
+              lam_factor = min(max(lamg * 10._dp**(real(log10_n0_offset, kind=dp)*oge1), &
+                lamg_min), lamg_max) / lamg
+              lamg = lamg * lam_factor
+              ng(k) = ng(k) * lam_factor**bm_g
+            endif
+          endif
         else
           idx(k) = idx_bg1
           ygra1 = log10(max(1.e-9_dp, real(rg(k), kind=dp)))
@@ -1425,6 +1455,7 @@ module module_mp_tempo_main
           lamg = lam_exp * (cgg(3,1)*ogg2*ogg1)**obmg
           ng(k) = cgg(2,1)*ogg3*rg(k)*lamg**bm_g / am_g(idx(k))
           rb(k) = meters3_to_liters*rg(k)/rho_g(idx(k))
+          if (present(ng_state)) ng_state(k) = ng(k)
         endif
         ilamg(k) = 1._dp / lamg
         mvd_g(k) = (3.0_wp + mu_g + 0.672_wp) * ilamg(k)
@@ -1432,6 +1463,7 @@ module module_mp_tempo_main
         l_qg(k) = .false.
         rg(k) = r1
         ng(k) = r2
+        if (present(ng_state)) ng_state(k) = r2
         mvd_g(k) = d0g
         ilamg(k) = 0._dp
         idx(k) = idx_bg1
@@ -1790,7 +1822,7 @@ module module_mp_tempo_main
 
 
   subroutine sum_tendencies(rho, temp, idx, lvap, ocp, tend, tten, qvten, qcten, &
-    ncten, qiten, niten, qsten, qrten, nrten, qgten, ngten, qbten, qhten)
+    ncten, qiten, niten, qsten, qrten, nrten, qgten, ngten, qbten, qhten, ng, ng_state)
     !! sums tendencies for each hydrometeor category and temperature and moisture
     use module_mp_tempo_params, only : lsub, rho_g, t0, lfus, meters3_to_liters
 
@@ -1799,6 +1831,9 @@ module module_mp_tempo_main
     integer, dimension(:), intent(in) :: idx
     real(wp), dimension(:), intent(inout) :: qvten, qcten, ncten, qiten, niten, &
       qsten, qrten, nrten, qgten, ngten, qbten, tten, qhten
+    real(wp), dimension(:), intent(in) :: ng !! graupel number concentration of the size distribution \([m^{-3}]\)
+    real(wp), dimension(:), intent(in) :: ng_state !! graupel number concentration without the stochastic perturbation \([m^{-3}]\)
+    real(wp) :: ng_sink_scale
     real(wp) :: orho, lfus2,  massg_sources, volg_sources, dens_weight, final_weight, &
       frozen_terms, riming_terms, dens_pm, rho_scw, rho_gcw, rho_src
     real(wp), parameter :: p_mean = 5._wp   ! power-mean exponent for density weighting
@@ -1842,8 +1877,14 @@ module module_mp_tempo_main
         tend%prg_rcg(k) + tend%prg_gcw(k) + tend%prg_rci(k) + tend%prg_rcs(k) - &
         tend%prg_ihm(k) - tend%prr_gml(k)) * orho
 
-      ngten(k) = ngten(k) + (tend%png_scw(k) + tend%png_rfz(k) - tend%png_rcg(k) + &
-        tend%png_rci(k) + tend%png_rcs(k) + tend%png_gde(k) - tend%pnr_gml(k)) * orho
+      ! graupel number sinks from collection by rain, sublimation, and melting are computed
+      ! from the graupel size distribution, which can carry a stochastic perturbation; they
+      ! are applied as the same fractional loss of the unperturbed number (ng_state = ng
+      ! without a perturbation). The sources come from other species and are not scaled
+      ng_sink_scale = ng_state(k) / ng(k)
+      ngten(k) = ngten(k) + (tend%png_scw(k) + tend%png_rfz(k) - ng_sink_scale*tend%png_rcg(k) + &
+        tend%png_rci(k) + tend%png_rcs(k) + ng_sink_scale*tend%png_gde(k) - &
+        ng_sink_scale*tend%pnr_gml(k)) * orho
 
       ! use a density weighting for the volume tendency that will
       ! increase density if a large fraction of frozen drops are being added to graupel.
