@@ -4,7 +4,7 @@ module test_tempo_main_suite
   use module_mp_tempo_params, only : wp, sp, dp, r_c, t_nc, r_s, tc, t0, &  
     r_r, n0r_exp, crg, org2, org1, bm_r, am_r, cre, mu_r, mu_g, &
     idx_bg1, r_g, n0g_exp, cgg, ogg2, ogg1, bm_g, am_g, cge, r_i, nt_i, &
-    av_r, fv_r, org3, melt_memory_time, &
+    av_r, fv_r, org3, melt_memory_area, &
     initialize_graupel_vars, initialize_parameters, initialize_bins_for_tables
   use module_mp_tempo_main, only : get_cloud_table_index, get_snow_table_index, &
     get_temperature_table_index, get_rain_table_index, get_graupel_table_index, &
@@ -247,17 +247,20 @@ module test_tempo_main_suite
   end subroutine getIceTableIndex_numberIndexCorrect
 
   subroutine partialMelting_fractionsCorrect(error)
-    !! test partial_melting when half of the rain comes from ice melting at level 4: rain spends
-    !! half of the layer depth above freezing at level 4, all of it at level 3, and refreezes below
+    !! test partial_melting when half of the rain comes from ice melting at level 4 (+1 C): rain
+    !! falls through half of the layer above freezing at level 4, all of level 3 (+2 C, where the
+    !! memory fades faster), and refreezes below
     type(error_type), allocatable, intent(out) :: error
-    real(wp), dimension(nz_melt) :: melt_fraction, expected
-    real(wp) :: memory
+    real(wp), dimension(nz_melt) :: recent_melt_fraction, expected
+    real(wp), dimension(nz_melt) :: memory
     call setup_tables()
-    call run_partial_melting(0.5_wp, melt_fraction, memory)
-    expected = [0.5_wp*memory**1.5_wp, 0.5_wp*memory**1.5_wp, 0.5_wp*memory**1.5_wp, &
-      0.5_wp*memory**0.5_wp, 0._wp, 0._wp]
-    write(*,*) 'melt_fraction=', melt_fraction, ' expected=', expected
-    call check(error, maxval(abs(melt_fraction-expected)) < 1.e-5_wp)
+    call run_partial_melting(0.5_wp, recent_melt_fraction, memory)
+    call check(error, memory(3) < memory(4) .and. memory(4) < 1._wp)
+    if (allocated(error)) return
+    expected = [0.5_wp*memory(4)**0.5_wp*memory(3), 0.5_wp*memory(4)**0.5_wp*memory(3), &
+      0.5_wp*memory(4)**0.5_wp*memory(3), 0.5_wp*memory(4)**0.5_wp, 0._wp, 0._wp]
+    write(*,*) 'recent_melt_fraction=', recent_melt_fraction, ' expected=', expected
+    call check(error, maxval(abs(recent_melt_fraction-expected)) < 1.e-5_wp)
     if (allocated(error)) return
   end subroutine partialMelting_fractionsCorrect
 
@@ -265,11 +268,11 @@ module test_tempo_main_suite
   subroutine partialMelting_noMeltingIsZero(error)
     !! test partial_melting is zero for rain when no ice is melting
     type(error_type), allocatable, intent(out) :: error
-    real(wp), dimension(nz_melt) :: melt_fraction
-    real(wp) :: memory
+    real(wp), dimension(nz_melt) :: recent_melt_fraction
+    real(wp), dimension(nz_melt) :: memory
     call setup_tables()
-    call run_partial_melting(0._wp, melt_fraction, memory)
-    call check(error, all(melt_fraction == 0._wp))
+    call run_partial_melting(0._wp, recent_melt_fraction, memory)
+    call check(error, all(recent_melt_fraction == 0._wp))
     if (allocated(error)) return
   end subroutine partialMelting_noMeltingIsZero
 
@@ -295,12 +298,12 @@ module test_tempo_main_suite
   end subroutine enhanceBiggFreezing_fractionsCorrect
 
 
-  subroutine run_partial_melting(rain_from_melting, melt_fraction, memory)
+  subroutine run_partial_melting(rain_from_melting, recent_melt_fraction, memory)
     !! run partial_melting for a column with rain at every level and snow, graupel, and hail
     !! melting at level 4 that together supply a fraction (rain_from_melting) of the rain
     real(wp), intent(in) :: rain_from_melting
-    real(wp), dimension(nz_melt), intent(out) :: melt_fraction
-    real(wp), intent(out) :: memory !! memory of melting left after falling through one layer
+    real(wp), dimension(nz_melt), intent(out) :: recent_melt_fraction
+    real(wp), dimension(nz_melt), intent(out) :: memory !! memory of melting left after falling through each layer
     real(wp), dimension(nz_melt) :: temp, rhof, dz1d, rr
     real(dp), dimension(nz_melt) :: ilamr
     logical, dimension(nz_melt) :: l_qr
@@ -317,7 +320,7 @@ module test_tempo_main_suite
     lamr = 4000._dp
     ilamr = 1._dp / lamr
     vt = av_r*crg(6)*org3 * lamr**cre(3) * (lamr+fv_r)**(-cre(6))
-    memory = exp(-dz1d(1)/(vt*melt_memory_time))
+    memory = merge(exp(-9.81_wp*(temp-t0)/temp*dz1d/melt_memory_area), 1._wp, temp > t0)
 
     allocate(tend%prr_sml(nz_melt), source=0._dp)
     allocate(tend%prr_gml(nz_melt), source=0._dp)
@@ -328,7 +331,7 @@ module test_tempo_main_suite
     tend%prr_hml(4) = 0.2_dp*melt_rate
 
     call partial_melting(temp=temp, rhof=rhof, dz1d=dz1d, l_qr=l_qr, rr=rr, ilamr=ilamr, &
-      tend=tend, melt_fraction=melt_fraction, dt=20._wp)
+      tend=tend, recent_melt_fraction=recent_melt_fraction, dt=20._wp)
     deallocate(tend%prr_sml, tend%prr_gml, tend%prr_hml)
   end subroutine run_partial_melting
 

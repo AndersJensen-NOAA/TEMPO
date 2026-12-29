@@ -117,7 +117,7 @@ module module_mp_tempo_params
   real(wp), parameter :: demott_nuc_tempc = -20._wp !! temperature threshold for [DeMott](https://doi.org/10.1073/pnas.0910818107) nucleation
   real(wp) :: bigg_enh = 8.e7_wp !! enhancement of [Bigg (1953)](https://doi.org/10.1002/qj.49707934207) freezing for rain from recently melted ice (0 = off, larger produces less freezing rain)
   real(wp), parameter :: bigg_enh_timestep = 20._wp !! timestep for which bigg_enh is defined \([s]\)
-  real(wp), parameter :: melt_memory_time = 480._wp !! e-folding time for the memory of melting in rain above freezing \([s]\)
+  real(wp), parameter :: melt_memory_area = 300._wp !! e-folding positive area (g (T-T0)/T dz) for the memory of melting in rain above freezing \([J\, kg^{-1}]\)
   real(wp), parameter :: max_ni = 4999.e3_wp !! maximum ice number concentration \([m^{-3}]\)
   real(wp), parameter :: icenuc_max = 1000.e3_wp !! maximum ice nucleation number \([m^{-3}]\)
   real(wp), parameter :: rime_threshold = 2.0_wp !! snow to graupel rime threshold parameter

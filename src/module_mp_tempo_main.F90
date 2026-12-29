@@ -193,7 +193,7 @@ module module_mp_tempo_main
     real(wp), dimension(kts:kte) :: t1_dep, zero_ssati !! thermodynamic factor of ice deposition at ice saturation
     integer :: k_lo, k_hi
     real(wp), dimension(kts:kte) :: hail_fraction
-    real(wp), dimension(kts:kte) :: melt_fraction !! fraction of rain from recently melted ice
+    real(wp), dimension(kts:kte) :: recent_melt_fraction !! fraction of rain from recently melted ice
     logical :: do_micro, supersaturated, above_cloud_fraction_rh, local_first_step
     integer :: k, nz
 
@@ -643,18 +643,18 @@ module module_mp_tempo_main
     ! ice_nucleation), so that rain from recently melted ice can freeze more readily. The
     ! estimate lacks only the heat from rime collected above freezing (riming comes later);
     ! melting is called again below, after riming, and updates (overwrites) the rates
-    melt_fraction = 0._wp
+    recent_melt_fraction = 0._wp
     if (.not. tempo_cfgs%turn_off_micro_flag .and. bigg_enh > 0._wp .and. any(l_qr)) then
       call melting(rhof2, rho, temp, qvsi, tcond, diffu, vsc2, ssati, delqvs, &
         l_qs, rs, smof, smo0, smo1, l_qg, rg, ng, ilamg, idx_bg, l_qh, rh, nh, ilamh, &
         hail_fraction, tempo_cfgs%hailhyperaware_flag, tend, dt, odt)
-      call partial_melting(temp, rhof, dz1d, l_qr, rr, ilamr, tend, melt_fraction, dt)
+      call partial_melting(temp, rhof, dz1d, l_qr, rr, ilamr, tend, recent_melt_fraction, dt)
     endif
     if (.not. tempo_cfgs%turn_off_micro_flag) then
       call ice_nucleation(temp=temp, rho=rho, w1d=w1d, qv=qv, qvsi=qvsi, ssati=ssati, ssatw=ssatw, &
         nwfa1d=nwfa1d, nifa1d=nifa1d, nwfa=nwfa, nifa=nifa, ni=ni, ns=ns, rc=rc, nc=nc, &
         qcfrac1d=qca1d, qifrac1d=qia1d, rr=rr, nr=nr, ilamr=ilamr, cldfra=cf_on, &
-        l_qi=l_qi, cf_rhi=cf_rhi, tend=tend, dt=dt, odt=odt, melt_fraction=melt_fraction)
+        l_qi=l_qi, cf_rhi=cf_rhi, tend=tend, dt=dt, odt=odt, recent_melt_fraction=recent_melt_fraction)
     endif 
     ! minimum overlap of liquid and ice cloud in the liquid cloud window (cf_rh < RHw < 1):
     ! the two fractions overlap only by max(0, Cl + Ci - 1). Ice inside the liquid sees water
@@ -4346,27 +4346,28 @@ module module_mp_tempo_main
   end subroutine rain_snow_rain_graupel
 
 
-  subroutine partial_melting(temp, rhof, dz1d, l_qr, rr, ilamr, tend, melt_fraction, dt)
+  subroutine partial_melting(temp, rhof, dz1d, l_qr, rr, ilamr, tend, recent_melt_fraction, dt)
     !! partial melting diagnostic: fraction of rain (0-1) from recently melted snow, graupel, and hail
     !!
     !! rain from the melting rates at every level is added to the rain falling in from above. the
-    !! memory of melting fades with the time that rain spends above freezing and is diluted by rain
-    !! from other processes. there are no assumptions about the temperature profile, i.e., any
-    !! number of melting layers at any height
-    use module_mp_tempo_params, only : t0, bigg_enh, melt_memory_time
+    !! memory of melting fades with the positive area that rain falls through above freezing,
+    !! g (T-T0)/T dz summed over the layers (faster in warmer air, and independent of the fall
+    !! speed), and is diluted by rain from other processes. there are no assumptions about the
+    !! temperature profile, i.e., any number of melting layers at any height
+    use module_mp_tempo_params, only : t0, bigg_enh, melt_memory_area
 
     real(wp), intent(in) :: dt
     type(ty_tend), intent(in) :: tend
     logical, dimension(:), intent(in) :: l_qr
     real(wp), dimension(:), intent(in) :: temp, rhof, dz1d, rr
     real(dp), dimension(:), intent(in) :: ilamr
-    real(wp), dimension(:), intent(out) :: melt_fraction
+    real(wp), dimension(:), intent(out) :: recent_melt_fraction
     real(wp), dimension(size(temp)+1) :: vtr, vtnr
     real(wp) :: melt_flux, melt_flux_above, rain_flux, rain_flux_above, total_flux, memory
     integer :: k, nz
 
     nz = size(temp)
-    melt_fraction = 0._wp
+    recent_melt_fraction = 0._wp
     if (bigg_enh <= 0._wp .or. .not. any(l_qr)) return
 
     vtr = 0._wp
@@ -4381,7 +4382,7 @@ module module_mp_tempo_main
       if (l_qr(k)) rain_flux = rr(k)*vtr(k)
 
       memory = 1._wp
-      if (temp(k) > t0 .and. vtr(k) > 0._wp) memory = exp(-dz1d(k)/(vtr(k)*melt_memory_time))
+      if (temp(k) > t0) memory = exp(-9.81_wp*(temp(k)-t0)/temp(k)*dz1d(k)/melt_memory_area)
 
       ! rain that melts in this layer spends half as long in it, on average. The rain flux is
       ! carried down the column (rain_flux_above is the total flux leaving the layer above), so
@@ -4389,25 +4390,25 @@ module module_mp_tempo_main
       ! rain from other processes; the local flux dilutes the fraction only where it is larger
       total_flux = max(rain_flux_above+melt_flux, rain_flux)
       if (total_flux > 0._wp) then
-        melt_fraction(k) = min(1._wp, (melt_flux_above*memory + melt_flux*sqrt(memory)) / total_flux)
+        recent_melt_fraction(k) = min(1._wp, (melt_flux_above*memory + melt_flux*sqrt(memory)) / total_flux)
       endif
       rain_flux_above = total_flux
-      melt_flux_above = melt_fraction(k)*total_flux
+      melt_flux_above = recent_melt_fraction(k)*total_flux
     enddo
   end subroutine partial_melting
 
 
-  function bigg_enhancement_factor(melt_fraction, dt) result(factor)
+  function bigg_enhancement_factor(recent_melt_fraction, dt) result(factor)
     !! enhancement factor for Bigg freezing of rain from recently melted ice (1 = no enhancement)
     !!
     !! the freezing table gives the amount frozen per timestep, and scaling by the timestep
     !! makes the enhanced freezing rate independent of the timestep
     use module_mp_tempo_params, only : bigg_enh, bigg_enh_timestep
 
-    real(wp), intent(in) :: melt_fraction, dt
+    real(wp), intent(in) :: recent_melt_fraction, dt
     real(wp) :: factor
 
-    factor = 1._wp + bigg_enh*melt_fraction*(dt/bigg_enh_timestep)
+    factor = 1._wp + bigg_enh*recent_melt_fraction*(dt/bigg_enh_timestep)
   end function bigg_enhancement_factor
 
 
@@ -4434,7 +4435,7 @@ module module_mp_tempo_main
 
   subroutine ice_nucleation(temp, rho, w1d, qv, qvsi, ssati, ssatw, &
       nwfa1d, nifa1d, nwfa, nifa, ni, ns, rc, nc, qcfrac1d, qifrac1d, rr, nr, ilamr, cldfra, &
-      l_qi, cf_rhi, tend, dt, odt, melt_fraction)
+      l_qi, cf_rhi, tend, dt, odt, recent_melt_fraction)
     !! ice nulceation
     use module_mp_tempo_params, only : r_r, r_c, hgfrz, rho_i, xm0i, &
       tpg_qrfz, tpi_qrfz, tni_qrfz, tnr_qrfz, tpi_qcfz, tni_qcfz, &
@@ -4450,7 +4451,7 @@ module module_mp_tempo_main
     logical, intent(in) :: cldfra !! prognostic cloud fraction on
     logical, dimension(:), intent(in) :: l_qi !! cloud ice present
     real(wp), dimension(:), intent(in) :: cf_rhi !! critical relative humidity for ice cloud fraction
-    real(wp), dimension(:), intent(in), optional :: melt_fraction !! fraction of rain from recently melted ice
+    real(wp), dimension(:), intent(in), optional :: recent_melt_fraction !! fraction of rain from recently melted ice
     integer, parameter :: idx_in_melt = 28 !! index from nt_in for 1 ice nucleus \(L^{-1}\) (enhanced freezing)
     real(wp) :: bigg_factor
     real(wp) :: rate_max, tempc, xni, xnc, rime_autoconv_ratio, ssati_nuc, ssatw_nuc, new_ice_frac
@@ -4482,8 +4483,8 @@ module module_mp_tempo_main
           tend%prg_rfz(k) = min(real(rr(k)*odt, kind=dp), tend%prg_rfz(k))
           tend%pnr_rfz(k) = min(real(nr(k)*odt, kind=dp), tend%pnr_rfz(k))
           ! enhanced freezing into graupel of rain from recently melted ice (partial melting)
-          if (present(melt_fraction)) then
-            bigg_factor = bigg_enhancement_factor(melt_fraction(k), dt)
+          if (present(recent_melt_fraction)) then
+            bigg_factor = bigg_enhancement_factor(recent_melt_fraction(k), dt)
             if (bigg_factor > 1._wp) then
               call enhance_bigg_freezing(bigg_factor, tpg_qrfz(idx_r,idx_r1,idx_tc,idx_in_melt), &
                 rr(k), nr(k), odt, tend%prg_rfz(k), tend%pnr_rfz(k))
