@@ -332,9 +332,9 @@ module test_tempo_main_suite
     pnr_rfz = 0._dp
     call enhance_bigg_freezing(factor, 1.e-13_dp, rr, nr, 1._wp/dt, prg_rfz, pnr_rfz)
     write(*,*) 'mass fraction frozen=', prg_rfz*dt/rr, ' number fraction frozen=', pnr_rfz*dt/nr
-    call check(error, abs(prg_rfz*dt/rr - 0.0216_dp) < 1.e-3_dp)
+    call check(error, abs(prg_rfz*dt/rr - 0.0163_dp) < 1.e-3_dp)
     if (allocated(error)) return
-    call check(error, abs(pnr_rfz*dt/nr - 0.00109_dp) < 1.e-4_dp)
+    call check(error, abs(pnr_rfz*dt/nr - 0.00082_dp) < 1.e-4_dp)
     if (allocated(error)) return
   end subroutine enhanceBiggFreezing_fractionsCorrect
 
@@ -365,7 +365,7 @@ module test_tempo_main_suite
     lamr = 4000._dp
     ilamr = 1._dp / lamr
     vt = av_r*crg(6)*org3 * lamr**cre(3) * (lamr+fv_r)**(-cre(6))
-    memory = merge(exp(-9.81_wp*(temp-t0)/temp*dz1d/melt_memory_area), 1._wp, temp > t0)
+    memory = merge(exp(-9.81_wp*(temp-t0)**3/temp*dz1d/melt_memory_area), 1._wp, temp > t0)
 
     allocate(tend%prr_sml(nz_melt), source=0._dp)
     allocate(tend%prr_gml(nz_melt), source=0._dp)

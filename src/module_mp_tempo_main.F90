@@ -4357,9 +4357,10 @@ module module_mp_tempo_main
     !! diluted by rain from other processes. the memory of melting is kept in full while snow,
     !! graupel, or hail is still present (l_ice). TEMPO moves melted mass to rain at once, so the
     !! particles are still partially melted for some distance below where the ice disappears: there,
-    !! above freezing, the memory fades with the positive area that rain falls through,
-    !! g (T-T0)/T dz summed over the layers. below freezing it is kept. there are no assumptions
-    !! about the temperature profile, i.e., any number of melting layers at any height
+    !! above freezing, the memory fades with the positive area that rain falls through, weighted
+    !! by (T-T0)^2 so that it fades much faster in warm layers: g (T-T0)^3/T dz summed over the
+    !! layers. below freezing it is kept. there are no assumptions about the temperature profile,
+    !! i.e., any number of melting layers at any height
     use module_mp_tempo_params, only : t0, bigg_enh, melt_memory_area
 
     real(wp), intent(in) :: dt
@@ -4390,7 +4391,7 @@ module module_mp_tempo_main
 
       memory = 1._wp
       if (temp(k) > t0 .and. .not. l_ice(k)) then
-        memory = exp(-9.81_wp*(temp(k)-t0)/temp(k)*dz1d(k)/melt_memory_area)
+        memory = exp(-9.81_wp*(temp(k)-t0)**3/temp(k)*dz1d(k)/melt_memory_area)
       endif
 
       ! rain that melts in this layer spends half as long in it, on average. The rain flux is
